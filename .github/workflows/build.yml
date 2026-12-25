@@ -189,8 +189,9 @@ jobs:
           EOF
       - name: Build APK
         run: |
-          gradle wrapper --gradle-version 8.2
-          ./gradlew :app:assembleDebug
+          wget -q https://services.gradle.org/distributions/gradle-8.2-bin.zip
+          unzip -q gradle-8.2-bin.zip
+          ./gradle-8.2/bin/gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: PhantomShield-APK
