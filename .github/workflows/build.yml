@@ -1,5 +1,8 @@
-name: Build PhantomShield APK
-on: [push, workflow_dispatch]
+name: Build PhantomShield
+on:
+  push:
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -7,9 +10,175 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+      - name: Generate project
+        run: |
+          mkdir -p app/src/main/java/com/phantom/shield app/src/main/res/values
+          printf '%s\n' 'pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }' 'dependencyResolutionManagement { repositories { google(); mavenCentral() } }' 'rootProject.name = "PhantomShield"' "include ':app'" > settings.gradle
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.1.0' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.10' apply false
+          }
+          EOF
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx2048m' 'android.useAndroidX=true' 'android.nonTransitiveRClass=true' > gradle.properties
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.phantom.shield'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.phantom.shield"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = '17' }
+          }
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'com.google.android.material:material:1.11.0'
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <uses-permission android:name="android.permission.INTERNET"/>
+          <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+          <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+          <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+          <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+          <application android:label="PhantomShield" android:allowBackup="false" android:usesCleartextTraffic="false">
+          <activity android:name=".MainActivity" android:exported="true">
+          <intent-filter>
+          <action android:name="android.intent.action.MAIN"/>
+          <category android:name="android.intent.category.LAUNCHER"/>
+          </intent-filter>
+          </activity>
+          <service android:name=".ShieldVpnService" android:exported="false" android:foregroundServiceType="specialUse" android:permission="android.permission.BIND_VPN_SERVICE">
+          <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
+          <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="vpn_tunnel"/>
+          </service>
+          </application>
+          </manifest>
+          EOF
+          printf '%s\n' '<resources><string name="app_name">PhantomShield</string></resources>' > app/src/main/res/values/strings.xml
+          cat > app/src/main/java/com/phantom/shield/FilterEngine.kt <<'EOF'
+          package com.phantom.shield
+          import java.nio.ByteBuffer
+          object FilterEngine {
+              val PUBG = setOf("com.tencent.ig","com.pubg.krmobile","com.rekoo.pubgm","com.tencent.igce","com.pubg.imobile","com.tencent.tmgp.pubgmhd","com.tencent.tmgp.pubgm","com.pubg.lite","com.tencent.igame.oversea")
+              val ALLOWED_PORTS = setOf(53,80,443,4433,10001,10012,17500,17501,17502,8080,8000,9000,20000,20001,20002)
+              fun allowPacket(p: ByteBuffer): Boolean {
+                  val v = (p.get(0).toInt() and 0xF0) shr 4
+                  val proto = if (v==4) p.get(9).toInt() and 0xFF else p.get(6).toInt() and 0xFF
+                  val port = if (v==4) ((p.get(22).toInt() and 0xFF) shl 8) or (p.get(23).toInt() and 0xFF) else ((p.get(42).toInt() and 0xFF) shl 8) or (p.get(43).toInt() and 0xFF)
+                  if (proto != 6 && proto != 17) return false
+                  return port in ALLOWED_PORTS
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/RootIptables.kt <<'EOF'
+          package com.phantom.shield
+          object RootIptables {
+              fun hasRoot() = try { Runtime.getRuntime().exec(arrayOf("su","-c","id")).inputStream.bufferedReader().readLine()?.contains("uid=0")==true } catch(e:Exception){ false }
+              fun exec(c:String) = try { Runtime.getRuntime().exec(arrayOf("su","-c",c)).inputStream.bufferedReader().readText() } catch(e:Exception){ "" }
+              fun apply(allowedUids:List<Int>, vpnUid:Int) {
+                  exec("iptables -F OUTPUT"); exec("iptables -P OUTPUT DROP"); exec("iptables -A OUTPUT -o lo -j ACCEPT")
+                  exec("iptables -A OUTPUT -m owner --uid-owner $vpnUid -j ACCEPT")
+                  allowedUids.forEach { exec("iptables -A OUTPUT -m owner --uid-owner $it -j ACCEPT") }
+                  exec("iptables -A OUTPUT -p udp --dport 53 -j DROP"); exec("iptables -A OUTPUT -j DROP")
+              }
+              fun cleanup() { exec("iptables -F OUTPUT"); exec("iptables -P OUTPUT ACCEPT") }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/ShieldVpnService.kt <<'EOF'
+          package com.phantom.shield
+          import android.app.*
+          import android.content.Intent
+          import android.net.VpnService
+          import android.os.Build
+          import android.os.ParcelFileDescriptor
+          import androidx.core.app.NotificationCompat
+          class ShieldVpnService: VpnService() {
+              private var fd: ParcelFileDescriptor? = null
+              private var running = false
+              override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
+                  startForeground(1, notify()); if (running) return START_STICKY
+                  val b = Builder().setSession("PhantomShield").setMtu(1500)
+                      .addAddress("10.8.0.2",32).addRoute("0.0.0.0",0)
+                      .addDnsServer("1.1.1.1").addDnsServer("8.8.8.8").setBlocking(false)
+                  FilterEngine.PUBG.forEach { try { b.addDisallowedApplication(it) } catch(e:Exception){} }
+                  try { b.addDisallowedApplication(packageName) } catch(e:Exception){}
+                  fd = b.establish(); running = true
+                  Thread { pump() }.start()
+                  if (RootIptables.hasRoot()) {
+                      val u = FilterEngine.PUBG.mapNotNull { try { packageManager.getPackageInfo(it,0).applicationInfo.uid } catch(e:Exception){ null } }
+                      RootIptables.apply(u, android.os.Process.myUid())
+                  }
+                  return START_STICKY
+              }
+              private fun notify(): Notification {
+                  val nm = getSystemService(NotificationManager::class.java)
+                  if (Build.VERSION.SDK_INT>=26) nm.createNotificationChannel(NotificationChannel("ch","PS",NotificationManager.IMPORTANCE_LOW))
+                  return NotificationCompat.Builder(this,"ch").setContentTitle("PhantomShield").setContentText("شغال").setSmallIcon(android.R.drawable.ic_lock_lock).setOngoing(true).build()
+              }
+              private fun pump() {
+                  val f = fd?.fileDescriptor ?: return
+                  val inS = java.io.FileInputStream(f); val outS = java.io.FileOutputStream(f)
+                  val buf = ByteArray(32767)
+                  while (running) {
+                      val n = try { inS.read(buf) } catch(e:Exception){ break }
+                      if (n<=0) continue
+                      val bb = java.nio.ByteBuffer.wrap(buf,0,n)
+                      if (!FilterEngine.allowPacket(bb)) continue
+                      try { outS.write(buf,0,n) } catch(e:Exception){ break }
+                  }
+              }
+              override fun onDestroy() { running=false; try{fd?.close()}catch(e:Exception){}; if(RootIptables.hasRoot()) RootIptables.cleanup(); super.onDestroy() }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/MainActivity.kt <<'EOF'
+          package com.phantom.shield
+          import android.content.Intent
+          import android.net.VpnService
+          import android.os.Bundle
+          import android.widget.*
+          import androidx.appcompat.app.AppCompatActivity
+          class MainActivity: AppCompatActivity() {
+              private lateinit var status: TextView
+              override fun onCreate(s: Bundle?) {
+                  super.onCreate(s)
+                  val l = LinearLayout(this).apply{orientation=LinearLayout.VERTICAL; setPadding(48,96,48,48)}
+                  status = TextView(this).apply{text="متوقف"; textSize=18f}
+                  l.addView(status)
+                  l.addView(Button(this).apply{text="تشغيل"; setOnClickListener{
+                      val p = VpnService.prepare(this@MainActivity)
+                      if (p!=null) startActivityForResult(p,1) else { startFg(); status.text="شغال" }
+                  }})
+                  l.addView(Button(this).apply{text="إيقاف"; setOnClickListener{
+                      stopService(Intent(this@MainActivity, ShieldVpnService::class.java)); status.text="متوقف"
+                  }})
+                  setContentView(l)
+              }
+              override fun onActivityResult(req:Int, res:Int, data:Intent?) {
+                  super.onActivityResult(req,res,data)
+                  if (req==1 && res==RESULT_OK) { startFg(); status.text="شغال" }
+              }
+              private fun startFg() { startForegroundService(Intent(this, ShieldVpnService::class.java)) }
+          }
+          EOF
       - name: Build APK
         run: ./gradlew :app:assembleDebug || gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
