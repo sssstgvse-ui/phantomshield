@@ -355,4 +355,167 @@ jobs:
                   val f = fd?.fileDescriptor ?: return
                   val inS = java.io.FileInputStream(f)
                   val outS = java.io.FileOutputStream(f)
+          private fun pump() {
+        val f = fd?.fileDescriptor ?: return
+        val inS = java.io.FileInputStream(f)
+        val outS = java.io.FileOutputStream(f)
+        val buf = ByteArray(32767)
+        while (running) {
+            val n = try { inS.read(buf) } catch(e:Exception){ break }
+            if (n <= 0) continue
+            val bb = java.nio.ByteBuffer.wrap(buf, 0, n)
+            if (!FilterEngine.allowPacket(bb)) { LogStore.add("blocked packet"); continue }
+            val proto = if ((buf[0].toInt() and 0xF0) shr 4 == 4) buf[9].toInt() and 0xFF else buf[6].toInt() and 0xFF
+            val dport = if ((buf[0].toInt() and 0xF0) shr 4 == 4)
+                ((buf[22].toInt() and 0xFF) shl 8) or (buf[23].toInt() and 0xFF)
+            else ((buf[42].toInt() and 0xFF) shl 8) or (buf[43].toInt() and 0xFF)
+            if (proto == 17 && dport == 53) {
+                val payloadStart = if ((buf[0].toInt() and 0xF0) shr 4 == 4)
+                    ((buf[0].toInt() and 0x0F) * 4) + 8 else 48
+                if (payloadStart < n) {
+                    val dnsPayload = buf.copyOfRange(payloadStart, n)
+                    if (DnsFilter.shouldBlock(dnsPayload)) { LogStore.add("DNS blocked"); continue }
+                }
+            }
+            try { outS.write(buf, 0, n) } catch(e:Exception){ break }
+        }
+    }
+
+    override fun onRevoke() { stopTunnel(); super.onRevoke() }
+
+    private fun stopTunnel() {
+        running = false
+        try { fd?.close() } catch(e:Exception){}
+        fd = null
+        if (RootIptables.hasRoot()) RootIptables.cleanup()
+        stopForeground(true)
+        stopSelf()
+    }
+
+    override fun onDestroy() { stopTunnel(); super.onDestroy() }
+}
+''')
+
+w("app/src/main/java/com/phantom/shield/MainActivity.kt", '''package com.phantom.shield
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+class MainActivity: AppCompatActivity() {
+    private lateinit var container: FrameLayout
+    private lateinit var tabs: List<TextView>
+    private val ids = listOf(R.id.tabHome, R.id.tabPending, R.id.tabApps, R.id.tabGlobal, R.id.tabLogs)
+
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        setContentView(R.layout.activity_main)
+        title = getString(R.string.app_name)
+        container = findViewById(R.id.container)
+        tabs = ids.map { findViewById<TextView>(it) }
+        tabs.forEachIndexed { i, tv -> tv.setOnClickListener { showTab(i) } }
+        showTab(0)
+    }
+
+    private fun showTab(i: Int) {
+        tabs.forEachIndexed { idx, tv -> tv.setTextColor(if (idx == i) 0xFFFFFFFF.toInt() else 0xFF94A3B8.toInt()) }
+        container.removeAllViews()
+        when (i) {
+            0 -> showHome()
+            1 -> showPending()
+            2 -> showApps()
+            3 -> showGlobal()
+            4 -> showLogs()
+        }
+    }
+
+    private fun showHome() {
+        val v = LayoutInflater.from(this).inflate(R.layout.fragment_home, container, false)
+        val st = v.findViewById<TextView>(R.id.tvStatus)
+        v.findViewById<Button>(R.id.btnStart).setOnClickListener {
+            try {
+                val p = VpnService.prepare(this@MainActivity)
+                if (p != null) startActivityForResult(p, 1) else startFg(st)
+            } catch(e:Exception) { st.text = "خطأ: ${e.message}" }
+        }
+        v.findViewById<Button>(R.id.btnStop).setOnClickListener {
+            try {
+                stopService(Intent(this@MainActivity, ShieldVpnService::class.java))
+                st.text = "متوقف"
+            } catch(e:Exception) { st.text = "خطأ: ${e.message}" }
+        }
+        container.addView(v)
+    }
+
+    private fun startFg(st: TextView) {
+        val i = Intent(this, ShieldVpnService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+        st.text = "شغال"
+    }
+
+    override fun onActivityResult(req:Int, res:Int, data:Intent?) {
+        super.onActivityResult(req,res,data)
+        if (req == 1 && res == RESULT_OK) {
+            val v = LayoutInflater.from(this).inflate(R.layout.fragment_home, container, false)
+            startFg(v.findViewById(R.id.tvStatus))
+        }
+    }
+
+    private fun showPending() {
+        val tv = TextView(this)
+        tv.text = "لا توجد طلبات معلقة"
+        tv.setTextColor(0xFF94A3B8.toInt())
+        tv.gravity = android.view.Gravity.CENTER
+        container.addView(tv)
+    }
+
+    private fun showApps() {
+        val rv = RecyclerView(this)
+        rv.layoutManager = LinearLayoutManager(this)
+        val pkgs = packageManager.getInstalledApplications(0)
+        val items = pkgs.map {
+            AppInfo(it.packageName, packageManager.getApplicationLabel(it).toString(), it.loadIcon(packageManager))
+        }.sortedBy { it.label.lowercase() }
+        rv.adapter = AppsAdapter(this, items)
+        container.addView(rv)
+    }
+
+    private fun showGlobal() {
+        val tv = TextView(this)
+        tv.text = "Global Filters"
+        tv.setTextColor(0xFF94A3B8.toInt())
+        tv.gravity = android.view.Gravity.CENTER
+        container.addView(tv)
+    }
+
+    private fun showLogs() {
+        val tv = TextView(this)
+        tv.setTextColor(0xFF94A3B8.toInt())
+        tv.text = if (LogStore.all().isEmpty()) "لا توجد سجلات" else LogStore.all().joinToString("\n")
+        val sv = ScrollView(this)
+        sv.addView(tv)
+        container.addView(sv)
+    }
+}
+''')
+
+os.makedirs("app/src/main/res/mipmap-hdpi", exist_ok=True)
+os.makedirs("app/src/main/res/mipmap-xhdpi", exist_ok=True)
+os.makedirs("app/src/main/res/mipmap-xxhdpi", exist_ok=True)
+try:
+    req = urllib.request.Request("https://i.imgur.com/YY4saha.jpeg", headers={"User-Agent": "Mozilla/5.0"})
+    img = Image.open(io.BytesIO(urllib.request.urlopen(req, timeout=30).read())).convert("RGBA")
+    w0, h0 = img.size
+    s0 = min(w0, h0)
+    img = img.crop(((w0-s0)//2, (h0-s0)//2, (w0+s0)//2, (h0+s0)//2))
+    for d, sz in [("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144)]:
+        img.resize((sz, sz), Image.LANCZOS).save(f"app/src/main/res/{d}/ic_launcher.png")
+    print("Icon OK")
+except Exception as e:
+    print("Icon failed:", e)
+print("Generated OK")
            
