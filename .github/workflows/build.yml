@@ -30,6 +30,8 @@ jobs:
         run: |
           mkdir -p app/src/main/java/com/phantom/shield \
                    app/src/main/res/values \
+                   app/src/main/res/layout \
+                   app/src/main/res/drawable \
                    app/src/main/res/mipmap-hdpi \
                    app/src/main/res/mipmap-xhdpi \
                    app/src/main/res/mipmap-xxhdpi
@@ -53,8 +55,8 @@ jobs:
                   applicationId "com.phantom.shield"
                   minSdk 26
                   targetSdk 34
-                  versionCode 4
-                  versionName "4.0"
+                  versionCode 5
+                  versionName "5.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -66,6 +68,7 @@ jobs:
               implementation 'androidx.core:core-ktx:1.12.0'
               implementation 'androidx.appcompat:appcompat:1.6.1'
               implementation 'com.google.android.material:material:1.11.0'
+              implementation 'androidx.recyclerview:recyclerview:1.3.2'
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -105,52 +108,85 @@ jobs:
               <style name="Theme.Phantom" parent="Theme.AppCompat.NoActionBar">
                   <item name="android:statusBarColor">#0F172A</item>
                   <item name="android:windowLightStatusBar">false</item>
+                  <item name="android:windowBackground">#111827</item>
               </style>
           </resources>
+          EOF
+          cat > app/src/main/res/layout/activity_main.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:orientation="vertical"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="#111827">
+              <FrameLayout android:id="@+id/container"
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1"/>
+              <LinearLayout
+                  android:orientation="horizontal"
+                  android:layout_width="match_parent"
+                  android:layout_height="56dp"
+                  android:background="#0F172A">
+                  <TextView android:id="@+id/tabHome" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Home" android:textColor="#FFFFFF"/>
+                  <TextView android:id="@+id/tabPending" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Pending" android:textColor="#94A3B8"/>
+                  <TextView android:id="@+id/tabApps" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Apps" android:textColor="#94A3B8"/>
+                  <TextView android:id="@+id/tabGlobal" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Global" android:textColor="#94A3B8"/>
+                  <TextView android:id="@+id/tabLogs" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Logs" android:textColor="#94A3B8"/>
+              </LinearLayout>
+          </LinearLayout>
+          EOF
+          cat > app/src/main/res/layout/fragment_home.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:orientation="vertical"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:padding="24dp"
+              android:gravity="center">
+              <TextView android:id="@+id/tvStatus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="متوقف" android:textColor="#FFFFFF" android:textSize="20sp"/>
+              <Button android:id="@+id/btnStart" android:layout_width="200dp" android:layout_height="120dp" android:layout_marginTop="24dp" android:text="START" android:textSize="24sp" android:backgroundTint="#22C55E" android:textColor="#FFFFFF"/>
+              <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="اضغط موافق عند طلب إذن VPN" android:textColor="#94A3B8"/>
+              <Button android:id="@+id/btnStop" android:layout_width="200dp" android:layout_height="80dp" android:layout_marginTop="24dp" android:text="STOP" android:textSize="20sp" android:backgroundTint="#6B7280" android:textColor="#FFFFFF"/>
+          </LinearLayout>
+          EOF
+          cat > app/src/main/res/layout/item_app.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:orientation="horizontal"
+              android:layout_width="match_parent"
+              android:layout_height="64dp"
+              android:gravity="center_vertical"
+              android:padding="12dp"
+              android:background="#1F2937">
+              <ImageView android:id="@+id/ivIcon" android:layout_width="40dp" android:layout_height="40dp"/>
+              <TextView android:id="@+id/tvName" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:textColor="#FFFFFF"/>
+              <CheckBox android:id="@+id/cbWifi" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+              <CheckBox android:id="@+id/cbData" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+          </LinearLayout>
           EOF
           cat > app/src/main/java/com/phantom/shield/FilterEngine.kt <<'EOF'
           package com.phantom.shield
           import java.nio.ByteBuffer
           object FilterEngine {
               val BYPASS = setOf(
-                  "com.tencent.igfit",
-                  "com.tencent.ig",
-                  "com.pubg.krmobile",
-                  "com.rekoo.pubgm",
-                  "com.tencent.igce",
-                  "com.pubg.imobile",
-                  "com.tencent.tmgp.pubgmhd",
-                  "com.tencent.tmgp.pubgm",
-                  "com.pubg.lite",
-                  "com.pubg.flash",
-                  "com.tencent.igame.flash",
-                  "com.tencent.igame.oversea",
-                  "com.whatsapp",
-                  "org.telegram.messenger",
-                  "com.google.android.apps.tachyon"
+                  "com.tencent.igfit", "com.tencent.ig", "com.pubg.krmobile",
+                  "com.rekoo.pubgm", "com.tencent.igce", "com.pubg.imobile",
+                  "com.tencent.tmgp.pubgmhd", "com.tencent.tmgp.pubgm",
+                  "com.pubg.lite", "com.pubg.flash", "com.tencent.igame.flash",
+                  "com.tencent.igame.oversea", "com.whatsapp",
+                  "org.telegram.messenger", "com.google.android.apps.tachyon"
               )
               val ALLOWED_PORTS = setOf(
-                  53, 80, 443, 4433, 5222, 5223, 5228,
-                  8000, 8008, 8080, 8443, 9000,
-                  10001, 10012, 17500, 17501, 17502,
-                  20000, 20001, 20002,
-                  3478, 3479, 3480,
-                  19302, 19303, 19304, 19305, 19306, 19307, 19308, 19309
+                  53, 80, 443, 4433, 5222, 5223, 5228, 8000, 8008, 8080, 8443, 9000,
+                  10001, 10012, 17500, 17501, 17502, 20000, 20001, 20002,
+                  3478, 3479, 3480, 19302, 19303, 19304, 19305, 19306, 19307, 19308, 19309
               )
               val BLOCKED_DOMAINS = listOf(
-                  "app-measurement.com",
-                  "firebaselogging.googleapis.com",
-                  "graph.facebook.com",
-                  "an.facebook.com",
-                  "google-analytics.com",
-                  "crashlytics.com",
-                  "sentry.io",
-                  "adjust.com",
-                  "appsflyer.com",
-                  "kochava.com",
-                  "branch.io",
-                  "amplitude.com",
-                  "mixpanel.com"
+                  "app-measurement.com", "firebaselogging.googleapis.com",
+                  "graph.facebook.com", "an.facebook.com", "google-analytics.com",
+                  "crashlytics.com", "sentry.io", "adjust.com", "appsflyer.com",
+                  "kochava.com", "branch.io", "amplitude.com", "mixpanel.com"
               )
               fun isBypassPackage(pkg: String): Boolean {
                   val p = pkg.lowercase()
@@ -188,10 +224,8 @@ jobs:
           EOF
           cat > app/src/main/java/com/phantom/shield/DnsFilter.kt <<'EOF'
           package com.phantom.shield
-          import java.nio.ByteBuffer
           object DnsFilter {
               fun shouldBlock(dnsQuery: ByteArray): Boolean {
-                  // Extract domain name from DNS query packet
                   if (dnsQuery.size < 13) return false
                   var idx = 12
                   val sb = StringBuilder()
@@ -200,14 +234,72 @@ jobs:
                       if (len == 0) break
                       if (idx + 1 + len > dnsQuery.size) break
                       if (sb.isNotEmpty()) sb.append(".")
-                      for (i in 1..len) {
-                          sb.append((dnsQuery[idx + i].toInt() and 0xFF).toChar())
-                      }
+                      for (i in 1..len) sb.append((dnsQuery[idx + i].toInt() and 0xFF).toChar())
                       idx += 1 + len
                   }
                   val domain = sb.toString().lowercase()
                   return FilterEngine.BLOCKED_DOMAINS.any { domain.contains(it) }
               }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/AppRules.kt <<'EOF'
+          package com.phantom.shield
+          import android.content.Context
+          object AppRules {
+              private const val PREF = "app_rules"
+              fun get(ctx: Context, pkg: String): Boolean =
+                  ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(pkg, true)
+              fun set(ctx: Context, pkg: String, allow: Boolean) {
+                  ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean(pkg, allow).apply()
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/LogStore.kt <<'EOF'
+          package com.phantom.shield
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          object LogStore {
+              private val logs = ArrayList<String>()
+              fun add(msg: String) {
+                  val ts = SimpleDateFormat("HH:mm:ss").format(Date())
+                  logs.add("[$ts] $msg")
+                  if (logs.size > 500) logs.removeAt(0)
+              }
+              fun all(): List<String> = logs.toList()
+              fun clear() = logs.clear()
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/AppsAdapter.kt <<'EOF'
+          package com.phantom.shield
+          import android.content.Context
+          import android.view.LayoutInflater
+          import android.view.View
+          import android.view.ViewGroup
+          import android.widget.CheckBox
+          import android.widget.ImageView
+          import android.widget.TextView
+          import androidx.recyclerview.widget.RecyclerView
+          data class AppInfo(val pkg: String, val label: String, val icon: android.graphics.drawable.Drawable?)
+          class AppsAdapter(val ctx: Context, val items: List<AppInfo>) : RecyclerView.Adapter<AppsAdapter.VH>() {
+              class VH(v: View) : RecyclerView.ViewHolder(v) {
+                  val iv = v.findViewById<ImageView>(R.id.ivIcon)
+                  val tv = v.findViewById<TextView>(R.id.tvName)
+                  val cbW = v.findViewById<CheckBox>(R.id.cbWifi)
+                  val cbD = v.findViewById<CheckBox>(R.id.cbData)
+              }
+              override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+                  VH(LayoutInflater.from(ctx).inflate(R.layout.item_app, parent, false))
+              override fun onBindViewHolder(h: VH, pos: Int) {
+                  val a = items[pos]
+                  h.iv.setImageDrawable(a.icon)
+                  h.tv.text = a.label
+                  val allow = AppRules.get(ctx, a.pkg)
+                  h.cbW.isChecked = allow
+                  h.cbD.isChecked = allow
+                  h.cbW.setOnCheckedChangeListener { _, v -> AppRules.set(ctx, a.pkg, v); h.cbD.isChecked = v }
+                  h.cbD.setOnCheckedChangeListener { _, v -> AppRules.set(ctx, a.pkg, v); h.cbW.isChecked = v }
+              }
+              override fun getItemCount() = items.size
           }
           EOF
           cat > app/src/main/java/com/phantom/shield/ShieldVpnService.kt <<'EOF'
@@ -223,7 +315,6 @@ jobs:
               @Volatile private var running = false
               private var thread: Thread? = null
               companion object { const val CH="phantom_ch" }
-
               override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
                   val nm = getSystemService(NotificationManager::class.java)
                   if (Build.VERSION.SDK_INT >= 26)
@@ -237,8 +328,7 @@ jobs:
 
                   val b = Builder().setSession("PhantomShield").setMtu(1500)
                       .addAddress("10.8.0.2", 32).addRoute("0.0.0.0", 0)
-                      .addDnsServer("1.1.1.1").addDnsServer("8.8.8.8")
-                      .setBlocking(false)
+                      .addDnsServer("1.1.1.1").addDnsServer("8.8.8.8").setBlocking(false)
 
                   packageManager.getInstalledApplications(0).forEach { app ->
                       if (FilterEngine.isBypassPackage(app.packageName)) {
@@ -265,114 +355,4 @@ jobs:
                   val f = fd?.fileDescriptor ?: return
                   val inS = java.io.FileInputStream(f)
                   val outS = java.io.FileOutputStream(f)
-                  val buf = ByteArray(32767)
-                  while (running) {
-                      val n = try { inS.read(buf) } catch(e:Exception){ break }
-                      if (n <= 0) continue
-                      val bb = java.nio.ByteBuffer.wrap(buf, 0, n)
-                      if (!FilterEngine.allowPacket(bb)) continue
-                      // DNS filter for UDP port 53
-                      val proto = if ((buf[0].toInt() and 0xF0) shr 4 == 4) buf[9].toInt() and 0xFF else buf[6].toInt() and 0xFF
-                      val dport = if ((buf[0].toInt() and 0xF0) shr 4 == 4)
-                          ((buf[22].toInt() and 0xFF) shl 8) or (buf[23].toInt() and 0xFF)
-                      else ((buf[42].toInt() and 0xFF) shl 8) or (buf[43].toInt() and 0xFF)
-                      if (proto == 17 && dport == 53) {
-                          val payloadStart = if ((buf[0].toInt() and 0xF0) shr 4 == 4)
-                              ((buf[0].toInt() and 0x0F) * 4) + 8 else 48
-                          if (payloadStart < n) {
-                              val dnsPayload = buf.copyOfRange(payloadStart, n)
-                              if (DnsFilter.shouldBlock(dnsPayload)) continue
-                          }
-                      }
-                      try { outS.write(buf, 0, n) } catch(e:Exception){ break }
-                  }
-              }
-
-              override fun onRevoke() {
-                  stopTunnel()
-                  super.onRevoke()
-              }
-
-              private fun stopTunnel() {
-                  running = false
-                  try { fd?.close() } catch(e:Exception){}
-                  fd = null
-                  if (RootIptables.hasRoot()) RootIptables.cleanup()
-                  stopForeground(true)
-              }
-
-              override fun onDestroy() {
-                  stopTunnel()
-                  super.onDestroy()
-              }
-          }
-          EOF
-          cat > app/src/main/java/com/phantom/shield/MainActivity.kt <<'EOF'
-          package com.phantom.shield
-          import android.content.Intent
-          import android.net.VpnService
-          import android.os.Build
-          import android.os.Bundle
-          import android.widget.*
-          import androidx.appcompat.app.AppCompatActivity
-          class MainActivity: AppCompatActivity() {
-              private lateinit var status: TextView
-              override fun onCreate(s: Bundle?) {
-                  super.onCreate(s)
-                  title = getString(R.string.app_name)
-                  val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48,96,48,48) }
-                  status = TextView(this).apply { text = "متوقف"; textSize = 18f }
-                  l.addView(status)
-                  l.addView(Button(this).apply { text = "تشغيل"; setOnClickListener {
-                      try {
-                          val p = VpnService.prepare(this@MainActivity)
-                          if (p != null) startActivityForResult(p, 1) else startFg()
-                      } catch(e:Exception) { status.text = "خطأ: ${e.message}" }
-                  }})
-                  l.addView(Button(this).apply { text = "إيقاف"; setOnClickListener {
-                      try {
-                          stopService(Intent(this@MainActivity, ShieldVpnService::class.java))
-                          status.text = "متوقف"
-                      } catch(e:Exception){ status.text = "خطأ إيقاف: ${e.message}" }
-                  }})
-                  setContentView(l)
-              }
-              override fun onActivityResult(req:Int, res:Int, data:Intent?) {
-                  super.onActivityResult(req,res,data)
-                  if (req == 1 && res == RESULT_OK) startFg()
-              }
-              private fun startFg() {
-                  try {
-                      val i = Intent(this, ShieldVpnService::class.java)
-                      if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-                      status.text = "شغال"
-                  } catch(e:Exception) { status.text = "خطأ تشغيل: ${e.message}" }
-              }
-          }
-          EOF
-      - name: Generate icon
-        run: |
-          python3 - <<'PY'
-          import urllib.request, io
-          from PIL import Image
-          URL = "https://i.imgur.com/YY4saha.jpeg"
-          req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0"})
-          data = urllib.request.urlopen(req, timeout=30).read()
-          img = Image.open(io.BytesIO(data)).convert("RGBA")
-          w,h = img.size
-          s = min(w,h)
-          left = (w-s)//2; top = (h-s)//2
-          img = img.crop((left, top, left+s, top+s))
-          for d,sz in [("mipmap-hdpi",72),("mipmap-xhdpi",96),("mipmap-xxhdpi",144)]:
-              img.resize((sz,sz), Image.LANCZOS).save(f"app/src/main/res/{d}/ic_launcher.png")
-          print("Icon generated")
-          PY
-      - name: Build APK
-        run: |
-          wget -q https://services.gradle.org/distributions/gradle-8.2-bin.zip
-          unzip -q gradle-8.2-bin.zip
-          ./gradle-8.2/bin/gradle :app:assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PhantomShield-APK
-          path: app/build/outputs/apk/debug/*.apk
+           
