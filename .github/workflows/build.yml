@@ -437,4 +437,374 @@ jobs:
                   })
                   ll.addView(buildActionRow(ttlRowOverlay, "#8B5CF6") {
                       if (!Settings.canDrawOverlays(this)) {
-                          startActivity(Intent(Settings
+                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                      }
+                  })
+                  ll.addView(buildActionRow(ttlStart, "#22C55E") {
+                      try { startForegroundService(Intent(this, OverlayService::class.java)) } catch (_: Exception) {}
+                  })
+                  ll.addView(buildActionRow(ttlStop, "#EF4444") {
+                      stopService(Intent(this, OverlayService::class.java))
+                  })
+                  ll.addView(TextView(this).apply {
+                      text = ttlFooter
+                      setTextColor(Color.parseColor("#94A3B8"))
+                      textSize = 12f
+                      gravity = Gravity.CENTER
+                      setPadding(0, 40, 0, 0)
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                  })
+                  sv.addView(ll)
+                  return sv
+              }
+
+              private fun buildActionRow(title: String, colorHex: String, onClick: () -> Unit): View {
+                  val row = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      background = roundedBg(Color.parseColor("#111C2E"), 16f)
+                      setPadding(24, 30, 24, 30)
+                      gravity = Gravity.CENTER_VERTICAL
+                      setOnClickListener { onClick() }
+                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
+                  }
+                  row.addView(TextView(this).apply {
+                      text = title
+                      setTextColor(Color.parseColor(colorHex))
+                      textSize = 15f
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                  })
+                  row.addView(TextView(this).apply {
+                      text = "›"
+                      setTextColor(Color.parseColor("#94A3B8"))
+                      textSize = 22f
+                  })
+                  return row
+              }
+
+              private fun roundedBg(color: Int, radius: Float): GradientDrawable {
+                  return GradientDrawable().apply {
+                      setColor(color)
+                      cornerRadius = radius
+                  }
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/loader/OverlayService.kt <<'EOF'
+          package com.phantom.loader
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Build
+          import android.os.IBinder
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.WindowManager
+          import android.widget.*
+          import androidx.core.app.NotificationCompat
+          import kotlin.math.abs
+
+          class OverlayService : Service() {
+              private lateinit var wm: WindowManager
+              private lateinit var fab: TextView
+              private lateinit var panel: LinearLayout
+              private lateinit var contentArea: FrameLayout
+              private lateinit var categoryButtons: Map<String, TextView>
+              private var fabParams: WindowManager.LayoutParams? = null
+              private var currentCategory = "VISUAL"
+
+              companion object { const val CH = "phantom_loader_ch" }
+
+              override fun onBind(i: Intent?): IBinder? = null
+
+              override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
+                  startForeground(1, buildNotification())
+                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
+
+                  fab = TextView(this).apply {
+                      text = "≡"
+                      textSize = 28f
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                      background = GradientDrawable().apply {
+                          setColor(Color.parseColor("#CC1E88E5"))
+                          cornerRadius = 75f
+                      }
+                  }
+                  fabParams = WindowManager.LayoutParams(
+                      150, 150,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.END
+                      x = 20; y = 300
+                  }
+
+                  panel = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = GradientDrawable().apply {
+                          setColor(Color.parseColor("#E60B1B33"))
+                          cornerRadius = 24f
+                          setStroke(3, Color.parseColor("#3B82F6"))
+                      }
+                      setPadding(16, 16, 16, 16)
+                  }
+                  panel.addView(TextView(this).apply {
+                      text = "▼  Phantom — ESP + AIM"
+                      setTextColor(Color.parseColor("#60A5FA"))
+                      textSize = 14f
+                      setTypeface(null, Typeface.BOLD)
+                      setPadding(8, 4, 8, 12)
+                  })
+
+                  val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+                  val leftCol = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(0, 0, 12, 0)
+                  }
+                  val cats = listOf("VISUAL", "VEHICLE", "AIM MENU", "EXTRAS", "TOOLS")
+                  val map = LinkedHashMap<String, TextView>()
+                  for (cat in cats) {
+                      val btn = TextView(this).apply {
+                          text = cat
+                          setTextColor(Color.WHITE)
+                          textSize = 12f
+                          gravity = Gravity.CENTER
+                          setPadding(24, 16, 24, 16)
+                          background = GradientDrawable().apply {
+                              setColor(if (cat == currentCategory) Color.parseColor("#3B82F6") else Color.parseColor("#1E3A8A"))
+                              cornerRadius = 18f
+                          }
+                          setOnClickListener {
+                              currentCategory = cat
+                              updateCategoryButtons()
+                              refreshContent()
+                          }
+                          layoutParams = LinearLayout.LayoutParams(
+                              LinearLayout.LayoutParams.WRAP_CONTENT,
+                              LinearLayout.LayoutParams.WRAP_CONTENT
+                          ).apply { bottomMargin = 10 }
+                      }
+                      map[cat] = btn
+                      leftCol.addView(btn)
+                  }
+                  categoryButtons = map
+
+                  contentArea = FrameLayout(this)
+                  val scroll = ScrollView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(720, LinearLayout.LayoutParams.WRAP_CONTENT)
+                  }
+                  scroll.addView(contentArea)
+
+                  body.addView(leftCol)
+                  body.addView(scroll)
+                  panel.addView(body)
+
+                  val pp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                      y = 80
+                  }
+
+                  wm.addView(fab, fabParams)
+                  wm.addView(panel, pp)
+                  panel.visibility = View.GONE
+
+                  fab.setOnTouchListener(object : View.OnTouchListener {
+                      var ix = 0; var iy = 0; var tx = 0f; var ty = 0f; var moved = false
+                      override fun onTouch(v: View, e: MotionEvent): Boolean {
+                          val lp = fabParams ?: return false
+                          when (e.action) {
+                              MotionEvent.ACTION_DOWN -> {
+                                  ix = lp.x; iy = lp.y; tx = e.rawX; ty = e.rawY; moved = false
+                                  return true
+                              }
+                              MotionEvent.ACTION_MOVE -> {
+                                  val dx = e.rawX - tx; val dy = e.rawY - ty
+                                  if (abs(dx) > 12f || abs(dy) > 12f) moved = true
+                                  lp.x = ix - dx.toInt()
+                                  lp.y = iy + dy.toInt()
+                                  wm.updateViewLayout(fab, lp)
+                                  return true
+                              }
+                              MotionEvent.ACTION_UP -> {
+                                  if (!moved) {
+                                      panel.visibility = if (panel.visibility == View.GONE) View.VISIBLE else View.GONE
+                                  }
+                                  return true
+                              }
+                          }
+                          return false
+                      }
+                  })
+
+                  refreshContent()
+                  Target.push()
+                  return START_STICKY
+              }
+
+              private fun updateCategoryButtons() {
+                  categoryButtons.forEach { (cat, btn) ->
+                      (btn.background as? GradientDrawable)?.setColor(
+                          if (cat == currentCategory) Color.parseColor("#3B82F6") else Color.parseColor("#1E3A8A")
+                      )
+                  }
+              }
+
+              private fun refreshContent() {
+                  contentArea.removeAllViews()
+                  val ll = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(16, 8, 16, 8)
+                  }
+                  when (currentCategory) {
+                      "VISUAL" -> {
+                          addCheck(ll, "ESP", Target.espOn) { Target.espOn = it; Target.push() }
+                          addCheck(ll, "Line", Target.lineOn) { Target.lineOn = it; Target.push() }
+                          addCheck(ll, "Name", Target.nameOn) { Target.nameOn = it; Target.push() }
+                          addCheck(ll, "Distance", Target.distOn) { Target.distOn = it; Target.push() }
+                          addCheck(ll, "Health", Target.healthOn) { Target.healthOn = it; Target.push() }
+                          addCheck(ll, "Radar", Target.radarOn) { Target.radarOn = it; Target.push() }
+                          addSlider(ll, "Speed", 1.0f, 2.0f, Target.speed) { Target.speed = it; Target.push() }
+                      }
+                      "VEHICLE" -> {
+                          addCheck(ll, "Enable", Target.speedOn) { Target.speedOn = it; Target.push() }
+                          addSlider(ll, "Speed", 1.0f, 2.0f, Target.speed) { Target.speed = it; Target.push() }
+                      }
+                      "AIM MENU" -> {
+                          addCheck(ll, "Ignore knocked", true) {}
+                          addCheck(ll, "Ignore bot", false) {}
+                          addSlider(ll, "FOV Size", 100f, 500f, 350f) {}
+                      }
+                      "EXTRAS" -> {
+                          addCheck(ll, "LootBox", false) {}
+                          addCheck(ll, "Grenade", false) {}
+                          addCheck(ll, "360 alerts", false) {}
+                          addCheck(ll, "Items", false) {}
+                      }
+                      "TOOLS" -> {
+                          addCheck(ll, "FPS counter", true) {}
+                          addText(ll, "Version 2.0")
+                      }
+                  }
+                  contentArea.addView(ll)
+              }
+
+              private fun addCheck(parent: LinearLayout, label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+                  val cb = CheckBox(this).apply {
+                      text = label
+                      setTextColor(Color.WHITE)
+                      textSize = 13f
+                      isChecked = checked
+                      setOnCheckedChangeListener { _, v -> onChange(v) }
+                  }
+                  parent.addView(cb)
+              }
+
+              private fun addSlider(parent: LinearLayout, label: String, min: Float, max: Float, initial: Float, onChange: (Float) -> Unit) {
+                  val tv = TextView(this).apply {
+                      text = String.format("%s: %.2f", label, initial)
+                      setTextColor(Color.WHITE)
+                      textSize = 13f
+                      setPadding(0, 8, 0, 0)
+                  }
+                  val sb = SeekBar(this).apply {
+                      this.max = 100
+                      progress = (((initial - min) / (max - min)) * 100).toInt().coerceIn(0, 100)
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                              val v = min + (max - min) * p / 100f
+                              tv.text = String.format("%s: %.2f", label, v)
+                          }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {
+                              val v = min + (max - min) * sb.progress / 100f
+                              onChange(v)
+                          }
+                      })
+                  }
+                  parent.addView(tv)
+                  parent.addView(sb)
+              }
+
+              private fun addText(parent: LinearLayout, label: String) {
+                  parent.addView(TextView(this).apply {
+                      text = label
+                      setTextColor(Color.parseColor("#94A3B8"))
+                      textSize = 12f
+                      setPadding(0, 8, 0, 4)
+                  })
+              }
+
+              private fun buildNotification(): Notification {
+                  val nm = getSystemService(NotificationManager::class.java)
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      nm.createNotificationChannel(
+                          NotificationChannel(CH, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
+                      )
+                  }
+                  return NotificationCompat.Builder(this, CH)
+                      .setContentTitle(getString(R.string.app_name))
+                      .setContentText("Overlay active")
+                      .setSmallIcon(android.R.drawable.ic_lock_lock)
+                      .setOngoing(true)
+                      .build()
+              }
+
+              override fun onDestroy() {
+                  try { wm.removeView(fab); wm.removeView(panel) } catch (_: Exception) {}
+                  super.onDestroy()
+              }
+          }
+          EOF
+      - name: Generate icon
+        run: |
+          python3 - <<'PY'
+          import urllib.request, io
+          from PIL import Image, ImageDraw
+          dirs = [("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144)]
+          ok = False
+          try:
+              req = urllib.request.Request("https://i.imgur.com/YY4saha.jpeg", headers={"User-Agent": "Mozilla/5.0"})
+              data = urllib.request.urlopen(req, timeout=30).read()
+              img = Image.open(io.BytesIO(data)).convert("RGBA")
+              w, h = img.size
+              s = min(w, h)
+              img = img.crop(((w-s)//2, (h-s)//2, (w+s)//2, (h+s)//2))
+              for d, sz in dirs:
+                  img.resize((sz, sz), Image.LANCZOS).save(f"app/src/main/res/{d}/ic_launcher.png")
+              ok = True
+          except Exception as e:
+              print("Icon URL failed:", e)
+          if not ok:
+              for d, sz in dirs:
+                  im = Image.new("RGBA", (sz, sz), (15, 23, 42, 255))
+                  dr = ImageDraw.Draw(im)
+                  dr.ellipse((sz*0.1, sz*0.1, sz*0.9, sz*0.9), fill=(30, 136, 229, 255))
+                  dr.rectangle((sz*0.42, sz*0.25, sz*0.58, sz*0.75), fill=(255, 255, 255, 255))
+                  im.save(f"app/src/main/res/{d}/ic_launcher.png")
+          print("Icon OK")
+          PY
+      - name: Build APK
+        run: |
+          wget -q https://services.gradle.org/distributions/gradle-8.2-bin.zip
+          unzip -q gradle-8.2-bin.zip
+          ./gradle-8.2/bin/gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhantomLoader-APK
+          path: app/build/outputs/apk/debug/*.apk
