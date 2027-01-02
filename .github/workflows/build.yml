@@ -191,660 +191,656 @@ jobs:
               <CheckBox android:id="@+id/cbWifi" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
               <CheckBox android:id="@+id/cbData" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
           </LinearLayout>
-          EOF
-          cat > app/src/main/java/com/phantom/shield/FilterEngine.kt <<'EOF'
-          package com.phantom.shield
-
-          object FilterEngine {
-              val BYPASS = setOf(
-                  "com.tencent.igfit", "com.tencent.ig", "com.pubg.krmobile",
-                  "com.rekoo.pubgm", "com.tencent.igce", "com.pubg.imobile",
-                  "com.tencent.tmgp.pubgmhd", "com.tencent.tmgp.pubgm",
-                  "com.pubg.lite", "com.pubg.flash", "com.tencent.igame.flash",
-                  "com.tencent.igame.oversea", "com.whatsapp",
-                  "org.telegram.messenger", "com.google.android.apps.tachyon"
-              )
-              val ALLOWED_PORTS = setOf(
-                  53, 80, 443, 4433, 5222, 5223, 5228, 8000, 8008, 8080, 8443, 9000,
-                  10001, 10012, 17500, 17501, 17502, 20000, 20001, 20002,
-                  3478, 3479, 3480, 19302, 19303, 19304, 19305, 19306, 19307, 19308, 19309
-              )
-              val BLOCKED_SUFFIX = listOf(
-                  "tencent.com", "qq.com", "tencent-cloud.net", "gtimg.cn", "gtimg.com",
-                  "qpic.cn", "weixin.com", "wechat.com", "tencent-cloud.com",
-                  "app-measurement.com", "crashlytics.com", "sentry.io", "adjust.com",
-                  "appsflyer.com", "kochava.com", "branch.io", "amplitude.com",
-                  "mixpanel.com", "google-analytics.com", "googletagmanager.com",
-                  "doubleclick.net", "graph.facebook.com", "an.facebook.com",
-                  "connect.facebook.net", "unityads.unity3d.com", "analytics.unity3d.com",
-                  "config.uca.cloud.unity3d.com", "gameanalytics.com",
-                  "firebaselogging.googleapis.com"
-              )
-              val BLOCKED_CONTAINS = listOf(
-                  "anogs", "msec", "tpns", "bugly", "beacon", "sngconnect",
-                  "mta.qq", "report.qq", "analytics.qq", "tencent", "firebase",
-                  "crashlytics", "appsflyer", "adjust", "kochava", "mixpanel",
-                  "amplitude", "unityads", "gameanalytics"
-              )
-              val BLOCKED_PAIRS = listOf(
-                  157 to 240, 31 to 13, 102 to 132, 163 to 70,
-                  69 to 171, 69 to 63, 66 to 220
-              )
-
-              fun isBypassPackage(pkg: String): Boolean {
-                  val p = pkg.lowercase()
-                  return p in BYPASS || p.contains("pubg") || p.contains("tencent") ||
-                         p.contains("igfit") || p.contains("igame") || p.contains("flash") ||
-                         p.contains("krmobile") || p.contains("rekoo")
-              }
-
-              fun isBlockedDomain(domain: String): Boolean {
-                  val d = domain.lowercase()
-                  for (s in BLOCKED_SUFFIX) {
-                      if (d == s || d.endsWith(".$s")) return true
-                  }
-                  for (c in BLOCKED_CONTAINS) {
-                      if (d.contains(c)) return true
-                  }
-                  return false
-              }
-
-              private fun isPrivateOrBlockedV4(b0: Int, b1: Int): Boolean {
-                  if (b0 == 10) return true
-                  if (b0 == 172 && b1 in 16..31) return true
-                  if (b0 == 192 && b1 == 168) return true
-                  if (b0 == 127) return true
-                  for (p in BLOCKED_PAIRS) {
-                      if (b0 == p.first && b1 == p.second) return true
-                  }
-                  return false
-              }
-
-              fun allowPacket(buf: ByteArray, n: Int): Boolean {
-                  if (n < 20) return false
-                  val v = (buf[0].toInt() and 0xF0) shr 4
-                  val proto: Int
-                  val dport: Int
-                  if (v == 4) {
-                      proto = buf[9].toInt() and 0xFF
-                      if (proto != 6 && proto != 17) return false
-                      dport = ((buf[22].toInt() and 0xFF) shl 8) or (buf[23].toInt() and 0xFF)
-                      if (dport !in ALLOWED_PORTS) return false
-                      val b0 = buf[16].toInt() and 0xFF
-                      val b1 = buf[17].toInt() and 0xFF
-                      if (isPrivateOrBlockedV4(b0, b1)) return false
-                      return true
-                  } else if (v == 6) {
-                      if (n < 44) return false
-                      proto = buf[6].toInt() and 0xFF
-                      if (proto != 6 && proto != 17) return false
-                      dport = ((buf[42].toInt() and 0xFF) shl 8) or (buf[43].toInt() and 0xFF)
-                      return dport in ALLOWED_PORTS
-                  }
-                  return false
-              }
-
-              fun isUdpPort53(buf: ByteArray, n: Int): Boolean {
-                  if (n < 20) return false
-                  val v = (buf[0].toInt() and 0xF0) shr 4
-                  if (v == 4) {
-                      val proto = buf[9].toInt() and 0xFF
-                      val dport = ((buf[22].toInt() and 0xFF) shl 8) or (buf[23].toInt() and 0xFF)
-                      return proto == 17 && dport == 53
-                  } else if (v == 6) {
-                      if (n < 44) return false
-                      val proto = buf[6].toInt() and 0xFF
-                      val dport = ((buf[42].toInt() and 0xFF) shl 8) or (buf[43].toInt() and 0xFF)
-                      return proto == 17 && dport == 53
-                  }
-                  return false
-              }
-
-              fun payloadStart(buf: ByteArray): Int {
-                  val v = (buf[0].toInt() and 0xF0) shr 4
-                  return if (v == 4) ((buf[0].toInt() and 0x0F) * 4) + 8 else 48
-              }
-          }
-          EOF
-          cat > app/src/main/java/com/phantom/shield/DnsFilter.kt <<'EOF'
-          package com.phantom.shield
-
-          object DnsFilter {
-              @Volatile var enabled: Boolean = true
-              private val sb = StringBuilder(64)
-
-              fun blockedDomain(buf: ByteArray, start: Int, end: Int): String? {
-                  if (!enabled) return null
-                  if (end - start < 13) return null
-                  var idx = start + 12
-                  sb.setLength(0)
-                  while (idx < end) {
-                      val len = buf[idx].toInt() and 0xFF
-                      if (len == 0) break
-                      if (idx + 1 + len > end) return null
-                      if (sb.isNotEmpty()) sb.append('.')
-                      for (i in 1..len) sb.append((buf[idx + i].toInt() and 0xFF).toChar())
-                      idx += 1 + len
-                  }
-                  if (sb.isEmpty()) return null
-                  val domain = sb.toString().lowercase()
-                  return if (FilterEngine.isBlockedDomain(domain)) domain else null
-              }
-          }
-          EOF
-          cat > app/src/main/java/com/phantom/shield/Stats.kt <<'EOF'
-          package com.phantom.shield
-
-          object Stats {
-              @Volatile var allowed = 0L
-              @Volatile var blocked = 0L
-              @Volatile var dnsBlocked = 0L
-          }
-          EOF
-          cat > app/src/main/java/com/phantom/shield/RootIptables.kt <<'EOF'
-          package com.phantom.shield
-
-          object RootIptables {
-              fun hasRoot(): Boolean = try {
-                  Runtime.getRuntime().exec(arrayOf("su","-c","id"))
-                      .inputStream.bufferedReader().readLine()?.contains("uid=0") == true
-              } catch (e: Exception) { false }
-
-              fun exec(c: String): String = try {
-                  Runtime.getRuntime().exec(arrayOf("su","-c", c))
-                      .inputStream.bufferedReader().readText()
-              } catch (e: Exception) { "" }
-
-              fun apply(allowedUids: List<Int>, vpnUid: Int) {
-                  exec("iptables -F OUTPUT"); exec("iptables -P OUTPUT DROP")
-                  exec("iptables -A OUTPUT -o lo -j ACCEPT")
-                  exec("iptables -A OUTPUT -m owner --uid-owner $vpnUid -j ACCEPT")
-                  allowedUids.forEach { exec("iptables -A OUTPUT -m owner --uid-owner $it -j ACCEPT") }
-                  exec("iptables -A OUTPUT -p udp --dport 53 -j DROP")
-                  exec("iptables -A OUTPUT -j DROP")
-              }
-
-              fun cleanup() { exec("iptables -F OUTPUT"); exec("iptables -P OUTPUT ACCEPT") }
-          }
-          EOF
-          cat > app/src/main/java/com/phantom/shield/AppRules.kt <<'EOF'
-          package com.phantom.shield
-
-          import android.content.Context
-
-          object AppRules {
-              privateconst val P = "app_rules"
-             fun get(ctx: Context, pkg: String): Boolean =
-                 ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getBoolean(pkg, true)
-             fun set(ctx: Context, pkg: String, allow: Boolean) {
-                 ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean(pkg, allow).apply()
-             }
-         }
-         EOF
-         cat > app/src/main/java/com/phantom/shield/LogStore.kt <<'EOF'
-         package com.phantom.shield
-
-         import java.text.SimpleDateFormat
-         import java.util.Date
-         import java.util.Locale
-
-         object LogStore {
-             private val logs = ArrayList<String>(512)
-             private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
-             private val lastLogKeyTime = HashMap<String, Long>()
-             private const val THROTTLE_MS = 2000L
-
-             @Synchronized
-             fun add(msg: String) {
-                 val ts = fmt.format(Date())
-                 logs.add("[$ts] $msg")
-                 if (logs.size > 500) logs.removeAt(0)
-             }
-
-             @Synchronized
-             fun addThrottled(key: String, msg: String) {
-                 val now = System.currentTimeMillis()
-                 val last = lastLogKeyTime[key] ?: 0L
-                 if (now - last < THROTTLE_MS) return
-                 lastLogKeyTime[key] = now
-                 add(msg)
-             }
-
-             @Synchronized
-             fun all(): List<String> = logs.toList()
-
-             @Synchronized
-             fun clear() {
-                 logs.clear()
-                 lastLogKeyTime.clear()
-             }
-         }
-         EOF
-         cat > app/src/main/java/com/phantom/shield/ShieldVpnService.kt <<'EOF'
-         package com.phantom.shield
-
-         import android.app.NotificationChannel
-         import android.app.NotificationManager
-         import android.app.PendingIntent
-         import android.content.Intent
-         import android.net.VpnService
-         import android.os.Build
-         import android.os.ParcelFileDescriptor
-         import androidx.core.app.NotificationCompat
-         import java.io.FileInputStream
-         import java.io.FileOutputStream
-
-         class ShieldVpnService : VpnService() {
-             private var fd: ParcelFileDescriptor? = null
-             @Volatile private var running = false
-             private var thread: Thread? = null
-
-             companion object {
-                 const val CH = "phantom_ch"
-                 const val ACTION_STOP = "com.phantom.shield.STOP"
-                 @Volatile var active: Boolean = false
-             }
-
-             override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
-                 if (i?.action == ACTION_STOP) {
-                     stopTunnel()
-                     return START_NOT_STICKY
-                 }
-
-                 val nm = getSystemService(NotificationManager::class.java)
-                 if (Build.VERSION.SDK_INT >= 26) {
-                     nm.createNotificationChannel(
-                         NotificationChannel(CH, "PhantomShield", NotificationManager.IMPORTANCE_LOW)
-                     )
-                 }
-                 val stopIntent = Intent(this, ShieldVpnService::class.java).setAction(ACTION_STOP)
-                 val piFlags = if (Build.VERSION.SDK_INT >= 23)
-                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                 else PendingIntent.FLAG_UPDATE_CURRENT
-                 val pi = PendingIntent.getService(this, 1, stopIntent, piFlags)
-
-                 val notif = NotificationCompat.Builder(this, CH)
-                     .setContentTitle(getString(R.string.app_name))
-                     .setContentText(getString(R.string.status_running))
-                     .setSmallIcon(android.R.drawable.ic_lock_lock)
-                     .setOngoing(true)
-                     .addAction(android.R.drawable.ic_media_pause, "STOP", pi)
-                     .build()
-                 startForeground(1, notif)
-                 if (running) return START_NOT_STICKY
-
-                 DnsFilter.enabled = getSharedPreferences("app_rules", MODE_PRIVATE).getBoolean("telemetry_block", true)
-
-                 val b = Builder()
-                     .setSession("PhantomShield")
-                     .setMtu(1500)
-                     .addAddress("10.8.0.2", 32)
-                     .addRoute("0.0.0.0", 0)
-                     .addAddress("fd00:1:fd00:1:fd00:1:fd00:1", 128)
-                     .addRoute("::", 0)
-                     .addDnsServer("1.1.1.1")
-                     .addDnsServer("8.8.8.8")
-                     .setBlocking(false)
-
-                 packageManager.getInstalledApplications(0).forEach { app ->
-                     if (FilterEngine.isBypassPackage(app.packageName)) {
-                         try { b.addDisallowedApplication(app.packageName) } catch (_: Exception) {}
-                     }
-                 }
-                 try { b.addDisallowedApplication(packageName) } catch (_: Exception) {}
-
-                 fd = b.establish()
-                 if (fd == null) { stopTunnel(); return START_NOT_STICKY }
-                 running = true
-                 active = true
-                 Stats.allowed = 0
-                 Stats.blocked = 0
-                 Stats.dnsBlocked = 0
-                 LogStore.add("VPN started")
-                 thread = Thread { pump() }.also { it.start() }
-
-                 if (RootIptables.hasRoot()) {
-                     val uids = packageManager.getInstalledApplications(0)
-                         .filter { FilterEngine.isBypassPackage(it.packageName) }
-                         .map { it.uid }
-                     RootIptables.apply(uids, android.os.Process.myUid())
-                     LogStore.add("iptables applied (root)")
-                 }
-                 return START_NOT_STICKY
-             }
-
-             private fun pump() {
-                 val f = fd?.fileDescriptor ?: return
-                 val inS = FileInputStream(f)
-                 val outS = FileOutputStream(f)
-                 val buf = ByteArray(32767)
-                 var a = 0L; var b = 0L; var d = 0L
-
-                 while (running) {
-                     val n = try { inS.read(buf) } catch (_: Exception) { break }
-                     if (n <= 0) continue
-
-                     if (!FilterEngine.allowPacket(buf, n)) {
-                         b++
-                         if ((b and 0x3F) == 0L) { Stats.allowed = a; Stats.blocked = b; Stats.dnsBlocked = d }
-                         continue
-                     }
-
-                     if (FilterEngine.isUdpPort53(buf, n)) {
-                         val ps = FilterEngine.payloadStart(buf)
-                         if (ps < n) {
-                             val blocked = DnsFilter.blockedDomain(buf, ps, n)
-                             if (blocked != null) {
-                                 d++
-                                 LogStore.addThrottled("dns:$blocked", "DNS blocked: $blocked")
-                                 if ((d and 0x3F) == 0L) { Stats.allowed = a; Stats.blocked = b; Stats.dnsBlocked = d }
-                                 continue
-                             }
-                         }
-                     }
-
-                     a++
-                     try { outS.write(buf, 0, n) } catch (_: Exception) { break }
-                     if ((a and 0x3F) == 0L) { Stats.allowed = a; Stats.blocked = b; Stats.dnsBlocked = d }
-                 }
-                 Stats.allowed = a
-                 Stats.blocked = b
-                 Stats.dnsBlocked = d
-             }
-
-             override fun onRevoke() {
-                 stopTunnel()
-                 super.onRevoke()
-             }
-
-             private fun stopTunnel() {
-                 running = false
-                 active = false
-                 try { fd?.close() } catch (_: Exception) {}
-                 fd = null
-                 try { thread?.interrupt() } catch (_: Exception) {}
-                 thread = null
-                 if (RootIptables.hasRoot()) RootIptables.cleanup()
-                 LogStore.add("VPN stopped")
-                 try { stopForeground(true) } catch (_: Exception) {}
-                 stopSelf()
-             }
-
-             override fun onDestroy() {
-                 stopTunnel()
-                 super.onDestroy()
-             }
-         }
-         EOF
-         cat > app/src/main/java/com/phantom/shield/AppsAdapter.kt <<'EOF'
-         package com.phantom.shield
-
-         import android.content.Context
-         import android.view.LayoutInflater
-         import android.view.View
-         import android.view.ViewGroup
-         import android.widget.CheckBox
-         import android.widget.ImageView
-         import android.widget.TextView
-         import androidx.recyclerview.widget.RecyclerView
-
-         data class AppInfo(val pkg: String, val label: String, val icon: android.graphics.drawable.Drawable?)
-
-         class AppsAdapter(val ctx: Context, val items: List<AppInfo>) : RecyclerView.Adapter<AppsAdapter.VH>() {
-             class VH(v: View) : RecyclerView.ViewHolder(v) {
-                 val iv = v.findViewById<ImageView>(R.id.ivIcon)
-                 val tvName = v.findViewById<TextView>(R.id.tvName)
-                 val tvPkg = v.findViewById<TextView>(R.id.tvPkg)
-                 val cbW = v.findViewById<CheckBox>(R.id.cbWifi)
-                 val cbD = v.findViewById<CheckBox>(R.id.cbData)
-             }
-
-             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
-                 VH(LayoutInflater.from(ctx).inflate(R.layout.item_app, parent, false))
-
-             override fun onBindViewHolder(h: VH, pos: Int) {
-                 val a = items[pos]
-                 h.iv.setImageDrawable(a.icon)
-                 h.tvName.text = a.label
-                 h.tvPkg.text = a.pkg
-                 val allow = AppRules.get(ctx, a.pkg)
-                 h.cbW.setOnCheckedChangeListener(null)
-                 h.cbD.setOnCheckedChangeListener(null)
-                 h.cbW.isChecked = allow
-                 h.cbD.isChecked = allow
-                 h.cbW.setOnCheckedChangeListener { _, v -> AppRules.set(ctx, a.pkg, v); h.cbD.isChecked = v }
-                 h.cbD.setOnCheckedChangeListener { _, v -> AppRules.set(ctx, a.pkg, v); h.cbW.isChecked = v }
-             }
-
-             override fun getItemCount() = items.size
-         }
-         EOF
-         cat > app/src/main/java/com/phantom/shield/MainActivity.kt <<'EOF'
-         package com.phantom.shield
-
-         import android.content.Intent
-         import android.net.VpnService
-         import android.os.Build
-         import android.os.Bundle
-         import android.os.Handler
-         import android.os.Looper
-         import android.view.Gravity
-         import android.view.LayoutInflater
-         import android.widget.Button
-         import android.widget.CheckBox
-         import android.widget.FrameLayout
-         import android.widget.LinearLayout
-         import android.widget.ProgressBar
-         import android.widget.ScrollView
-         import android.widget.TextView
-         import androidx.appcompat.app.AppCompatActivity
-         import androidx.recyclerview.widget.LinearLayoutManager
-         import androidx.recyclerview.widget.RecyclerView
-         import kotlin.concurrent.thread
-
-         class MainActivity : AppCompatActivity() {
-             private lateinit var container: FrameLayout
-             private lateinit var tabs: List<TextView>
-             private val tabIds = listOf(R.id.tabHome, R.id.tabPending, R.id.tabApps, R.id.tabGlobal, R.id.tabLogs)
-             private var currentTab = 0
-             private val handler = Handler(Looper.getMainLooper())
-             private var statsRunnable: Runnable? = null
-
-             override fun onCreate(s: Bundle?) {
-                 super.onCreate(s)
-                 setContentView(R.layout.activity_main)
-                 container = findViewById(R.id.container)
-                 tabs = tabIds.map { findViewById<TextView>(it) }
-                 tabs.forEachIndexed { i, tv -> tv.setOnClickListener { showTab(i) } }
-                 showTab(0)
-             }
-
-             private fun showTab(i: Int) {
-                 currentTab = i
-                 tabs.forEachIndexed { idx, tv -> tv.setTextColor(if (idx == i) 0xFFFFFFFF.toInt() else 0xFF94A3B8.toInt()) }
-                 stopStatsUpdates()
-                 container.removeAllViews()
-                 when (i) {
-                     0 -> showHome()
-                     1 -> showPending()
-                     2 -> showApps()
-                     3 -> showGlobal()
-                     4 -> showLogs()
-                 }
-             }
-
-             private fun showHome() {
-                 val v = LayoutInflater.from(this).inflate(R.layout.fragment_home, container, false)
-                 val status = v.findViewById<TextView>(R.id.tvStatus)
-                 val stats = v.findViewById<TextView>(R.id.tvStats)
-
-                 fun refreshStatus() {
-                     status.text = if (ShieldVpnService.active) getString(R.string.status_running) else getString(R.string.status_stopped)
-                     stats.text = "allowed: ${Stats.allowed} | blocked: ${Stats.blocked} | dns: ${Stats.dnsBlocked}"
-                 }
-                 refreshStatus()
-
-                 v.findViewById<Button>(R.id.btnStart).setOnClickListener {
-                     try {
-                         val p = VpnService.prepare(this@MainActivity)
-                         if (p != null) startActivityForResult(p, 1) else startFg()
-                         handler.postDelayed({ refreshStatus() }, 500)
-                     } catch (e: Exception) { status.text = "Error: ${e.message}" }
-                 }
-                 v.findViewById<Button>(R.id.btnStop).setOnClickListener {
-                     try {
-                         ShieldVpnService.active = false
-                         startService(Intent(this@MainActivity, ShieldVpnService::class.java).setAction(ShieldVpnService.ACTION_STOP))
-                         stopService(Intent(this@MainActivity, ShieldVpnService::class.java))
-                         status.text = getString(R.string.status_stopped)
-                         handler.postDelayed({ refreshStatus() }, 300)
-                     } catch (_: Exception) {}
-                 }
-                 container.addView(v)
-
-                 val r = object : Runnable {
-                     override fun run() {
-                         refreshStatus()
-                         handler.postDelayed(this, 1000)
-                     }
-                 }
-                 statsRunnable = r
-                 handler.post(r)
-             }
-
-             private fun stopStatsUpdates() {
-                 statsRunnable?.let { handler.removeCallbacks(it) }
-                 statsRunnable = null
-             }
-
-             private fun startFg() {
-                 val i = Intent(this, ShieldVpnService::class.java)
-                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-             }
-
-             override fun onActivityResult(req: Int, res: Int, data: Intent?) {
-                 super.onActivityResult(req, res, data)
-                 if (req == 1 && res == RESULT_OK) startFg()
-             }
-
-             private fun showPending() {
-                 val tv = TextView(this)
-                 tv.text = getString(R.string.pending_empty)
-                 tv.setTextColor(0xFF94A3B8.toInt())
-                 tv.gravity = Gravity.CENTER
-                 container.addView(tv)
-             }
-
-             private fun showApps() {
-                 val fl = FrameLayout(this)
-                 val progress = ProgressBar(this)
-                 fl.addView(progress, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-                 container.addView(fl)
-
-                 thread {
-                     val pkgs = packageManager.getInstalledApplications(0)
-                     val items = pkgs.map {
-                         AppInfo(it.packageName, packageManager.getApplicationLabel(it).toString(), it.loadIcon(packageManager))
-                     }.sortedBy { it.label.lowercase() }
-                     handler.post {
-                         if (currentTab != 2) return@post
-                         val rv = RecyclerView(this)
-                         rv.layoutManager = LinearLayoutManager(this)
-                         rv.adapter = AppsAdapter(this, items)
-                         container.removeAllViews()
-                         container.addView(rv)
-                     }
-                 }
-             }
-
-             private fun showGlobal() {
-                 val ll = LinearLayout(this).apply {
-                     orientation = LinearLayout.VERTICAL
-                     setPadding(24, 24, 24, 24)
-                 }
-                 val prefs = getSharedPreferences("app_rules", MODE_PRIVATE)
-                 val cbTelemetry = CheckBox(this).apply {
-                     text = "Block telemetry domains (DNS)"
-                     setTextColor(0xFFFFFFFF.toInt())
-                     isChecked = prefs.getBoolean("telemetry_block", true)
-                     setOnCheckedChangeListener { _, v ->
-                         prefs.edit().putBoolean("telemetry_block", v).apply()
-                         DnsFilter.enabled = v
-                     }
-                 }
-                 ll.addView(cbTelemetry)
-
-                 val tv = TextView(this).apply {
-                     text = "\nBYPASS (no VPN):\n" + FilterEngine.BYPASS.joinToString("\n") { "• $it" }
-                     setTextColor(0xFF94A3B8.toInt())
-                     textSize = 12f
-                 }
-                 ll.addView(tv)
-                 container.addView(ScrollView(this).apply { addView(ll) })
-             }
-
-             private fun showLogs() {
-                 val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                 val clear = Button(this).apply {
-                     text = "Clear logs"
-                     setOnClickListener {
-                         LogStore.clear()
-                         showTab(4)
-                     }
-                 }
-                 root.addView(clear)
-                 val sv = ScrollView(this)
-                 val tv = TextView(this).apply {
-                     setTextColor(0xFF94A3B8.toInt())
-                     textSize = 12f
-                     setPadding(24, 24, 24, 24)
-                     text = if (LogStore.all().isEmpty()) getString(R.string.logs_empty) else LogStore.all().joinToString("\n")
-                 }
-                 sv.addView(tv)
-                 root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-                 container.addView(root)
-             }
-
-             override fun onDestroy() {
-                 stopStatsUpdates()
-                 super.onDestroy()
-             }
-         }
-         EOF
-     - name: Generate icon
-       run: |
-         python3 - <<'PY'
-         import urllib.request, io
-         from PIL import Image, ImageDraw
-         dirs = [("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144)]
-         ok = False
-         try:
-             req = urllib.request.Request("https://i.imgur.com/YY4saha.jpeg", headers={"User-Agent": "Mozilla/5.0"})
-             data = urllib.request.urlopen(req, timeout=30).read()
-             img = Image.open(io.BytesIO(data)).convert("RGBA")
-             w, h = img.size
-             s = min(w, h)
-             img = img.crop(((w-s)//2, (h-s)//2, (w+s)//2, (h+s)//2))
-             for d, sz in dirs:
-                 img.resize((sz, sz), Image.LANCZOS).save(f"app/src/main/res/{d}/ic_launcher.png")
-             ok = True
-         except Exception as e:
-             print("Icon URL failed:", e)
-         if not ok:
-             for d,sz in dirs:
-                     im = Image.new("RGBA", (sz, sz), (15, 23, 42, 255))
-                     dr = ImageDraw.Draw(im)
-                     dr.ellipse((sz*0.1, sz*0.1, sz*0.9, sz*0.9), fill=(30, 136, 229, 255))
-                     dr.rectangle((sz*0.42, sz*0.25, sz*0.58, sz*0.75), fill=(255, 255, 255, 255))
-                     im.save(f"app/src/main/res/{d}/ic_launcher.png")
-             print("Icon OK")
-             PY
-         - name: Build APK
-           run: |
-             wget -q https://services.gradle.org/distributions/gradle-8.2-bin.zip
-             unzip -q gradle-8.2-bin.zip
-             ./gradle-8.2/bin/gradle :app:assembleDebug
-         - uses: actions/upload-artifact@v4
-           with:
-             name: PhantomShield-APK
-             path: app/build/outputs/apk/debug/*.apk
+          EOFcat > app/src/main/java/com/phantom/shield/FilterEngine.kt <<'EOF'
+package com.phantom.shield
+
+object FilterEngine {
+    val BYPASS = setOf(
+        "com.tencent.igfit", "com.tencent.ig", "com.pubg.krmobile",
+        "com.rekoo.pubgm", "com.tencent.igce", "com.pubg.imobile",
+        "com.tencent.tmgp.pubgmhd", "com.tencent.tmgp.pubgm",
+        "com.pubg.lite", "com.pubg.flash", "com.tencent.igame.flash",
+        "com.tencent.igame.oversea", "com.whatsapp",
+        "org.telegram.messenger", "com.google.android.apps.tachyon"
+    )
+    val ALLOWED_PORTS = setOf(
+        53, 80, 443, 4433, 5222, 5223, 5228, 8000, 8008, 8080, 8443, 9000,
+        10001, 10012, 17500, 17501, 17502, 20000, 20001, 20002,
+        3478, 3479, 3480, 19302, 19303, 19304, 19305, 19306, 19307, 19308, 19309
+    )
+    val BLOCKED_SUFFIX = listOf(
+        "tencent.com", "qq.com", "tencent-cloud.net", "gtimg.cn", "gtimg.com",
+        "qpic.cn", "weixin.com", "wechat.com", "tencent-cloud.com",
+        "app-measurement.com", "crashlytics.com", "sentry.io", "adjust.com",
+        "appsflyer.com", "kochava.com", "branch.io", "amplitude.com",
+        "mixpanel.com", "google-analytics.com", "googletagmanager.com",
+        "doubleclick.net", "graph.facebook.com", "an.facebook.com",
+        "connect.facebook.net", "unityads.unity3d.com", "analytics.unity3d.com",
+        "config.uca.cloud.unity3d.com", "gameanalytics.com",
+        "firebaselogging.googleapis.com"
+    )
+    val BLOCKED_CONTAINS = listOf(
+        "anogs", "msec", "tpns", "bugly", "beacon", "sngconnect",
+        "mta.qq", "report.qq", "analytics.qq", "tencent", "firebase",
+        "crashlytics", "appsflyer", "adjust", "kochava", "mixpanel",
+        "amplitude", "unityads", "gameanalytics"
+    )
+    val BLOCKED_PAIRS = listOf(
+        157 to 240, 31 to 13, 102 to 132, 163 to 70,
+        69 to 171, 69 to 63, 66 to 220
+    )
+
+    fun isBypassPackage(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return p in BYPASS || p.contains("pubg") || p.contains("tencent") ||
+               p.contains("igfit") || p.contains("igame") || p.contains("flash") ||
+               p.contains("krmobile") || p.contains("rekoo")
+    }
+
+    fun isBlockedDomain(domain: String): Boolean {
+        val d = domain.lowercase()
+        for (s in BLOCKED_SUFFIX) {
+            if (d == s || d.endsWith(".$s")) return true
+        }
+        for (c in BLOCKED_CONTAINS) {
+            if (d.contains(c)) return true
+        }
+        return false
+    }
+
+    private fun isPrivateOrBlockedV4(b0: Int, b1: Int): Boolean {
+        if (b0 == 10) return true
+        if (b0 == 172 && b1 in 16..31) return true
+        if (b0 == 192 && b1 == 168) return true
+        if (b0 == 127) return true
+        for (p in BLOCKED_PAIRS) {
+            if (b0 == p.first && b1 == p.second) return true
+        }
+        return false
+    }
+
+    fun allowPacket(buf: ByteArray, n: Int): Boolean {
+        if (n < 20) return false
+        val v = (buf[0].toInt() and 0xF0) shr 4
+        val proto: Int
+        val dport: Int
+        if (v == 4) {
+            proto = buf[9].toInt() and 0xFF
+            if (proto != 6 && proto != 17) return false
+            dport = ((buf[22].toInt() and 0xFF) shl 8) or (buf[23].toInt() and 0xFF)
+            if (dport !in ALLOWED_PORTS) return false
+            val b0 = buf[16].toInt() and 0xFF
+            val b1 = buf[17].toInt() and 0xFF
+            if (isPrivateOrBlockedV4(b0, b1)) return false
+            return true
+        } else if (v == 6) {
+            if (n < 44) return false
+            proto = buf[6].toInt() and 0xFF
+            if (proto != 6 && proto != 17) return false
+            dport = ((buf[42].toInt() and 0xFF) shl 8) or (buf[43].toInt() and 0xFF)
+            return dport in ALLOWED_PORTS
+        }
+        return false
+    }
+
+    fun isUdpPort53(buf: ByteArray, n: Int): Boolean {
+        if (n < 20) return false
+        val v = (buf[0].toInt() and 0xF0) shr 4
+        if (v == 4) {
+            val proto = buf[9].toInt() and 0xFF
+            val dport = ((buf[22].toInt() and 0xFF) shl 8) or (buf[23].toInt() and 0xFF)
+            return proto == 17 && dport == 53
+        } else if (v == 6) {
+            if (n < 44) return false
+            val proto = buf[6].toInt() and 0xFF
+            val dport = ((buf[42].toInt() and 0xFF) shl 8) or (buf[43].toInt() and 0xFF)
+            return proto == 17 && dport == 53
+        }
+        return false
+    }
+
+    fun payloadStart(buf: ByteArray): Int {
+        val v = (buf[0].toInt() and 0xF0) shr 4
+        return if (v == 4) ((buf[0].toInt() and 0x0F) * 4) + 8 else 48
+    }
+}
+EOF
+cat > app/src/main/java/com/phantom/shield/DnsFilter.kt <<'EOF'
+package com.phantom.shield
+
+object DnsFilter {
+    @Volatile var enabled: Boolean = true
+    private val sb = StringBuilder(64)
+
+    fun blockedDomain(buf: ByteArray, start: Int, end: Int): String? {
+        if (!enabled) return null
+        if (end - start < 13) return null
+        var idx = start + 12
+        sb.setLength(0)
+        while (idx < end) {
+            val len = buf[idx].toInt() and 0xFF
+            if (len == 0) break
+            if (idx + 1 + len > end) return null
+            if (sb.isNotEmpty()) sb.append('.')
+            for (i in 1..len) sb.append((buf[idx + i].toInt() and 0xFF).toChar())
+            idx += 1 + len
+        }
+        if (sb.isEmpty()) return null
+        val domain = sb.toString().lowercase()
+        return if (FilterEngine.isBlockedDomain(domain)) domain else null
+    }
+}
+EOF
+cat > app/src/main/java/com/phantom/shield/Stats.kt <<'EOF'
+package com.phantom.shield
+
+object Stats {
+    @Volatile var allowed = 0L
+    @Volatile var blocked = 0L
+    @Volatile var dnsBlocked = 0L
+}
+EOF
+cat > app/src/main/java/com/phantom/shield/RootIptables.kt <<'EOF'
+package com.phantom.shield
+
+object RootIptables {
+    fun hasRoot(): Boolean = try {
+        Runtime.getRuntime().exec(arrayOf("su","-c","id"))
+            .inputStream.bufferedReader().readLine()?.contains("uid=0") == true
+    } catch (e: Exception) { false }
+
+    fun exec(c: String): String = try {
+        Runtime.getRuntime().exec(arrayOf("su","-c", c))
+            .inputStream.bufferedReader().readText()
+    } catch (e: Exception) { "" }
+
+    fun apply(allowedUids: List<Int>, vpnUid: Int) {
+        exec("iptables -F OUTPUT"); exec("iptables -P OUTPUT DROP")
+        exec("iptables -A OUTPUT -o lo -j ACCEPT")
+        exec("iptables -A OUTPUT -m owner --uid-owner $vpnUid -j ACCEPT")
+        allowedUids.forEach { exec("iptables -A OUTPUT -m owner --uid-owner $it -j ACCEPT") }
+        exec("iptables -A OUTPUT -p udp --dport 53 -j DROP")
+        exec("iptables -A OUTPUT -j DROP")
+    }
+
+    fun cleanup() { exec("iptables -F OUTPUT"); exec("iptables -P OUTPUT ACCEPT") }
+}
+EOF
+cat > app/src/main/java/com/phantom/shield/AppRules.kt <<'EOF'
+package com.phantom.shield
+
+import android.content.Context
+
+object AppRules {
+    private const val P = "app_rules"
+    fun get(ctx: Context, pkg: String): Boolean =
+        ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getBoolean(pkg, true)
+    fun set(ctx: Context, pkg: String, allow: Boolean) {
+        ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean(pkg, allow).apply()
+    }
+}
+EOF
+cat > app/src/main/java/com/phantom/shield/LogStore.kt <<'EOF'
+package com.phantom.shield
+
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object LogStore {
+    private val logs = ArrayList<String>(512)
+    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val lastLogKeyTime = HashMap<String, Long>()
+    private const val THROTTLE_MS = 2000L
+
+    @Synchronized
+    fun add(msg: String) {
+        val ts = fmt.format(Date())
+        logs.add("[$ts] $msg")
+        if (logs.size > 500) logs.removeAt(0)
+    }
+
+    @Synchronized
+    fun addThrottled(key: String, msg: String) {
+        val now = System.currentTimeMillis()
+        val last = lastLogKeyTime[key] ?: 0L
+        if (now - last < THROTTLE_MS) return
+        lastLogKeyTime[key] = now
+        add(msg)
+    }
+
+    @Synchronized
+    fun all(): List<String> = logs.toList()
+
+    @Synchronized
+    fun clear() {
+        logs.clear()
+        lastLogKeyTime.clear()
+    }
+}
+EOF    cat > app/src/main/java/com/phantom/shield/ShieldVpnService.kt <<'EOF'
+    package com.phantom.shield
+
+    import android.app.NotificationChannel
+    import android.app.NotificationManager
+    import android.app.PendingIntent
+    import android.content.Intent
+    import android.net.VpnService
+    import android.os.Build
+    import android.os.ParcelFileDescriptor
+    import androidx.core.app.NotificationCompat
+    import java.io.FileInputStream
+    import java.io.FileOutputStream
+
+    class ShieldVpnService : VpnService() {
+        private var fd: ParcelFileDescriptor? = null
+        @Volatile private var running = false
+        private var thread: Thread? = null
+
+        companion object {
+            const val CH = "phantom_ch"
+            const val ACTION_STOP = "com.phantom.shield.STOP"
+            @Volatile var active: Boolean = false
+        }
+
+        override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
+            if (i?.action == ACTION_STOP) {
+                stopTunnel()
+                return START_NOT_STICKY
+            }
+
+            val nm = getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CH, "PhantomShield", NotificationManager.IMPORTANCE_LOW)
+                )
+            }
+            val stopIntent = Intent(this, ShieldVpnService::class.java).setAction(ACTION_STOP)
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pi = PendingIntent.getService(this, 1, stopIntent, piFlags)
+
+            val notif = NotificationCompat.Builder(this, CH)
+                .setContentTitle(getString(R.string.app_name))
+                .setContentText(getString(R.string.status_running))
+                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setOngoing(true)
+                .addAction(android.R.drawable.ic_media_pause, "STOP", pi)
+                .build()
+            startForeground(1, notif)
+            if (running) return START_NOT_STICKY
+
+            DnsFilter.enabled = getSharedPreferences("app_rules", MODE_PRIVATE).getBoolean("telemetry_block", true)
+
+            val b = Builder()
+                .setSession("PhantomShield")
+                .setMtu(1500)
+                .addAddress("10.8.0.2", 32)
+                .addRoute("0.0.0.0", 0)
+                .addAddress("fd00:1:fd00:1:fd00:1:fd00:1", 128)
+                .addRoute("::", 0)
+                .addDnsServer("1.1.1.1")
+                .addDnsServer("8.8.8.8")
+                .setBlocking(false)
+
+            packageManager.getInstalledApplications(0).forEach { app ->
+                if (FilterEngine.isBypassPackage(app.packageName)) {
+                    try { b.addDisallowedApplication(app.packageName) } catch (_: Exception) {}
+                }
+            }
+            try { b.addDisallowedApplication(packageName) } catch (_: Exception) {}
+
+            fd = b.establish()
+            if (fd == null) { stopTunnel(); return START_NOT_STICKY }
+            running = true
+            active = true
+            Stats.allowed = 0
+            Stats.blocked = 0
+            Stats.dnsBlocked = 0
+            LogStore.add("VPN started")
+            thread = Thread { pump() }.also { it.start() }
+
+            if (RootIptables.hasRoot()) {
+                val uids = packageManager.getInstalledApplications(0)
+                    .filter { FilterEngine.isBypassPackage(it.packageName) }
+                    .map { it.uid }
+                RootIptables.apply(uids, android.os.Process.myUid())
+                LogStore.add("iptables applied (root)")
+            }
+            return START_NOT_STICKY
+        }
+
+        private fun pump() {
+            val f = fd?.fileDescriptor ?: return
+            val inS = FileInputStream(f)
+            val outS = FileOutputStream(f)
+            val buf = ByteArray(32767)
+            var a = 0L; var b = 0L; var d = 0L
+
+            while (running) {
+                val n = try { inS.read(buf) } catch (_: Exception) { break }
+                if (n <= 0) continue
+
+                if (!FilterEngine.allowPacket(buf, n)) {
+                    b++
+                    if ((b and 0x3F) == 0L) { Stats.allowed = a; Stats.blocked = b; Stats.dnsBlocked = d }
+                    continue
+                }
+
+                if (FilterEngine.isUdpPort53(buf, n)) {
+                    val ps = FilterEngine.payloadStart(buf)
+                    if (ps < n) {
+                        val blocked = DnsFilter.blockedDomain(buf, ps, n)
+                        if (blocked != null) {
+                            d++
+                            LogStore.addThrottled("dns:$blocked", "DNS blocked: $blocked")
+                            if ((d and 0x3F) == 0L) { Stats.allowed = a; Stats.blocked = b; Stats.dnsBlocked = d }
+                            continue
+                        }
+                    }
+                }
+
+                a++
+                try { outS.write(buf, 0, n) } catch (_: Exception) { break }
+                if ((a and 0x3F) == 0L) { Stats.allowed = a; Stats.blocked = b; Stats.dnsBlocked = d }
+            }
+            Stats.allowed = a
+            Stats.blocked = b
+            Stats.dnsBlocked = d
+        }
+
+        override fun onRevoke() {
+            stopTunnel()
+            super.onRevoke()
+        }
+
+        private fun stopTunnel() {
+            running = false
+            active = false
+            try { fd?.close() } catch (_: Exception) {}
+            fd = null
+            try { thread?.interrupt() } catch (_: Exception) {}
+            thread = null
+            if (RootIptables.hasRoot()) RootIptables.cleanup()
+            LogStore.add("VPN stopped")
+            try { stopForeground(true) } catch (_: Exception) {}
+            stopSelf()
+        }
+
+        override fun onDestroy() {
+            stopTunnel()
+            super.onDestroy()
+        }
+    }
+    EOF
+    cat > app/src/main/java/com/phantom/shield/AppsAdapter.kt <<'EOF'
+    package com.phantom.shield
+
+    import android.content.Context
+    import android.view.LayoutInflater
+    import android.view.View
+    import android.view.ViewGroup
+    import android.widget.CheckBox
+    import android.widget.ImageView
+    import android.widget.TextView
+    import androidx.recyclerview.widget.RecyclerView
+
+    data class AppInfo(val pkg: String, val label: String, val icon: android.graphics.drawable.Drawable?)
+
+    class AppsAdapter(val ctx: Context, val items: List<AppInfo>) : RecyclerView.Adapter<AppsAdapter.VH>() {
+        class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val iv = v.findViewById<ImageView>(R.id.ivIcon)
+            val tvName = v.findViewById<TextView>(R.id.tvName)
+            val tvPkg = v.findViewById<TextView>(R.id.tvPkg)
+            val cbW = v.findViewById<CheckBox>(R.id.cbWifi)
+            val cbD = v.findViewById<CheckBox>(R.id.cbData)
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+            VH(LayoutInflater.from(ctx).inflate(R.layout.item_app, parent, false))
+
+        override fun onBindViewHolder(h: VH, pos: Int) {
+            val a = items[pos]
+            h.iv.setImageDrawable(a.icon)
+            h.tvName.text = a.label
+            h.tvPkg.text = a.pkg
+            val allow = AppRules.get(ctx, a.pkg)
+            h.cbW.setOnCheckedChangeListener(null)
+            h.cbD.setOnCheckedChangeListener(null)
+            h.cbW.isChecked = allow
+            h.cbD.isChecked = allow
+            h.cbW.setOnCheckedChangeListener { _, v -> AppRules.set(ctx, a.pkg, v); h.cbD.isChecked = v }
+            h.cbD.setOnCheckedChangeListener { _, v -> AppRules.set(ctx, a.pkg, v); h.cbW.isChecked = v }
+        }
+
+        override fun getItemCount() = items.size
+    }
+    EOF
+    cat > app/src/main/java/com/phantom/shield/MainActivity.kt <<'EOF'
+    package com.phantom.shield
+
+    import android.content.Intent
+    import android.net.VpnService
+    import android.os.Build
+    import android.os.Bundle
+    import android.os.Handler
+    import android.os.Looper
+    import android.view.Gravity
+    import android.view.LayoutInflater
+    import android.widget.Button
+    import android.widget.CheckBox
+    import android.widget.FrameLayout
+    import android.widget.LinearLayout
+    import android.widget.ProgressBar
+    import android.widget.ScrollView
+    import android.widget.TextView
+    import androidx.appcompat.app.AppCompatActivity
+    import androidx.recyclerview.widget.LinearLayoutManager
+    import androidx.recyclerview.widget.RecyclerView
+    import kotlin.concurrent.thread
+
+    class MainActivity : AppCompatActivity() {
+        private lateinit var container: FrameLayout
+        private lateinit var tabs: List<TextView>
+        private val tabIds = listOf(R.id.tabHome, R.id.tabPending, R.id.tabApps, R.id.tabGlobal, R.id.tabLogs)
+        private var currentTab = 0
+        private val handler = Handler(Looper.getMainLooper())
+        private var statsRunnable: Runnable? = null
+
+        override fun onCreate(s: Bundle?) {
+            super.onCreate(s)
+            setContentView(R.layout.activity_main)
+            container = findViewById(R.id.container)
+            tabs = tabIds.map { findViewById<TextView>(it) }
+            tabs.forEachIndexed { i, tv -> tv.setOnClickListener { showTab(i) } }
+            showTab(0)
+        }
+
+        private fun showTab(i: Int) {
+            currentTab = i
+            tabs.forEachIndexed { idx, tv -> tv.setTextColor(if (idx == i) 0xFFFFFFFF.toInt() else 0xFF94A3B8.toInt()) }
+            stopStatsUpdates()
+            container.removeAllViews()
+            when (i) {
+                0 -> showHome()
+                1 -> showPending()
+                2 -> showApps()
+                3 -> showGlobal()
+                4 -> showLogs()
+            }
+        }
+
+        private fun showHome() {
+            val v = LayoutInflater.from(this).inflate(R.layout.fragment_home, container, false)
+            val status = v.findViewById<TextView>(R.id.tvStatus)
+            val stats = v.findViewById<TextView>(R.id.tvStats)
+
+            fun refreshStatus() {
+                status.text = if (ShieldVpnService.active) getString(R.string.status_running) else getString(R.string.status_stopped)
+                stats.text = "allowed: ${Stats.allowed} | blocked: ${Stats.blocked} | dns: ${Stats.dnsBlocked}"
+            }
+            refreshStatus()
+
+            v.findViewById<Button>(R.id.btnStart).setOnClickListener {
+                try {
+                    val p = VpnService.prepare(this@MainActivity)
+                    if (p != null) startActivityForResult(p, 1) else startFg()
+                    handler.postDelayed({ refreshStatus() }, 500)
+                } catch (e: Exception) { status.text = "Error: ${e.message}" }
+            }
+            v.findViewById<Button>(R.id.btnStop).setOnClickListener {
+                try {
+                    ShieldVpnService.active = false
+                    startService(Intent(this@MainActivity, ShieldVpnService::class.java).setAction(ShieldVpnService.ACTION_STOP))
+                    stopService(Intent(this@MainActivity, ShieldVpnService::class.java))
+                    status.text = getString(R.string.status_stopped)
+                    handler.postDelayed({ refreshStatus() }, 300)
+                } catch (_: Exception) {}
+            }
+            container.addView(v)
+
+            val r = object : Runnable {
+                override fun run() {
+                    refreshStatus()
+                    handler.postDelayed(this, 1000)
+                }
+            }
+            statsRunnable = r
+            handler.post(r)
+        }
+
+        private fun stopStatsUpdates() {
+            statsRunnable?.let { handler.removeCallbacks(it) }
+            statsRunnable = null
+        }
+
+        private fun startFg() {
+            val i = Intent(this, ShieldVpnService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+        }
+
+        override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+            super.onActivityResult(req, res, data)
+            if (req == 1 && res == RESULT_OK) startFg()
+        }
+
+        private fun showPending() {
+            val tv = TextView(this)
+            tv.text = getString(R.string.pending_empty)
+            tv.setTextColor(0xFF94A3B8.toInt())
+            tv.gravity = Gravity.CENTER
+            container.addView(tv)
+        }
+
+        private fun showApps() {
+            val fl = FrameLayout(this)
+            val progress = ProgressBar(this)
+            fl.addView(progress, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            container.addView(fl)
+
+            thread {
+                val pkgs = packageManager.getInstalledApplications(0)
+                val items = pkgs.map {
+                    AppInfo(it.packageName, packageManager.getApplicationLabel(it).toString(), it.loadIcon(packageManager))
+                }.sortedBy { it.label.lowercase() }
+                handler.post {
+                    if (currentTab != 2) return@post
+                    val rv = RecyclerView(this)
+                    rv.layoutManager = LinearLayoutManager(this)
+                    rv.adapter = AppsAdapter(this, items)
+                    container.removeAllViews()
+                    container.addView(rv)
+                }
+            }
+        }
+
+        private fun showGlobal() {
+            val ll = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(24, 24, 24, 24)
+            }
+            val prefs = getSharedPreferences("app_rules", MODE_PRIVATE)
+            val cbTelemetry = CheckBox(this).apply {
+                text = "Block telemetry domains (DNS)"
+                setTextColor(0xFFFFFFFF.toInt())
+                isChecked = prefs.getBoolean("telemetry_block", true)
+                setOnCheckedChangeListener { _, v ->
+                    prefs.edit().putBoolean("telemetry_block", v).apply()
+                    DnsFilter.enabled = v
+                }
+            }
+            ll.addView(cbTelemetry)
+
+            val tv = TextView(this).apply {
+                text = "\nBYPASS (no VPN):\n" + FilterEngine.BYPASS.joinToString("\n") { "• $it" }
+                setTextColor(0xFF94A3B8.toInt())
+                textSize = 12f
+            }
+            ll.addView(tv)
+            container.addView(ScrollView(this).apply { addView(ll) })
+        }
+
+        private fun showLogs() {
+            val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val clear = Button(this).apply {
+                text = "Clear logs"
+                setOnClickListener {
+                    LogStore.clear()
+                    showTab(4)
+                }
+            }
+            root.addView(clear)
+            val sv = ScrollView(this)
+            val tv = TextView(this).apply {
+                setTextColor(0xFF94A3B8.toInt())
+                textSize = 12f
+                setPadding(24, 24, 24, 24)
+                text = if (LogStore.all().isEmpty()) getString(R.string.logs_empty) else LogStore.all().joinToString("\n")
+            }
+            sv.addView(tv)
+            root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            container.addView(root)
+        }
+
+        override fun onDestroy() {
+            stopStatsUpdates()
+            super.onDestroy()
+        }
+    }
+    EOF
+- name: Generate icon
+  run: |
+    python3 - <<'PY'
+    import urllib.request, io
+    from PIL import Image, ImageDraw
+    dirs = [("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144)]
+    ok = False
+    try:
+        req = urllib.request.Request("https://i.imgur.com/YY4saha.jpeg", headers={"User-Agent": "Mozilla/5.0"})
+        data = urllib.request.urlopen(req, timeout=30).read()
+        img = Image.open(io.BytesIO(data)).convert("RGBA")
+        w, h = img.size
+        s = min(w, h)
+        img = img.crop(((w-s)//2, (h-s)//2, (w+s)//2, (h+s)//2))
+        for d, sz in dirs:
+            img.resize((sz, sz), Image.LANCZOS).save(f"app/src/main/res/{d}/ic_launcher.png")
+        ok = True
+    except Exception as e:
+        print("Icon URL failed:", e)
+    if not ok:
+        for d, sz in dirs:
+            im = Image.new("RGBA", (sz, sz), (15, 23, 42, 255))
+            dr = ImageDraw.Draw(im)
+            dr.ellipse((sz*0.1, sz*0.1, sz*0.9, sz*0.9), fill=(30, 136, 229, 255))
+            dr.rectangle((sz*0.42, sz*0.25, sz*0.58, sz*0.75), fill=(255, 255, 255, 255))
+            im.save(f"app/src/main/res/{d}/ic_launcher.png")
+    print("Icon OK")
+    PY
+- name: Build APK
+  run: |
+    wget -q https://services.gradle.org/distributions/gradle-8.2-bin.zip
+    unzip -q gradle-8.2-bin.zip
+    ./gradle-8.2/bin/gradle :app:assembleDebug
+- uses: actions/upload-artifact@v4
+  with:
+    name: PhantomShield-APK
+    path: app/build/outputs/apk/debug/*.apk
