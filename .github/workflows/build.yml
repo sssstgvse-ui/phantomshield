@@ -1,4 +1,4 @@
-name: Build PhantomLoader
+name: Build PhantomShield
 on:
   push:
   workflow_dispatch:
@@ -24,8 +24,9 @@ jobs:
           pip install --quiet pillow
       - name: Generate project
         run: |
-          mkdir -p app/src/main/java/com/phantom/loader \
+          mkdir -p app/src/main/java/com/phantom/shield \
                    app/src/main/res/values \
+                   app/src/main/res/layout \
                    app/src/main/res/mipmap-hdpi \
                    app/src/main/res/mipmap-xhdpi \
                    app/src/main/res/mipmap-xxhdpi
@@ -36,7 +37,7 @@ jobs:
           dependencyResolutionManagement {
               repositories { google(); mavenCentral() }
           }
-          rootProject.name = "PhantomLoader"
+          rootProject.name = "PhantomShield"
           include ':app'
           EOF
           cat > build.gradle <<'EOF'
@@ -49,6 +50,7 @@ jobs:
           org.gradle.jvmargs=-Xmx2048m
           android.useAndroidX=true
           android.nonTransitiveRClass=true
+          android.suppressUnsupportedCompileSdk=34
           EOF
           cat > app/build.gradle <<'EOF'
           plugins {
@@ -56,14 +58,14 @@ jobs:
               id 'org.jetbrains.kotlin.android'
           }
           android {
-              namespace 'com.phantom.loader'
+              namespace 'com.phantom.shield'
               compileSdk 34
               defaultConfig {
-                  applicationId "com.phantom.loader"
+                  applicationId "com.phantom.shield"
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName "2.0"
+                  versionCode 6
+                  versionName "6.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -75,46 +77,52 @@ jobs:
               implementation 'androidx.core:core-ktx:1.12.0'
               implementation 'androidx.appcompat:appcompat:1.6.1'
               implementation 'com.google.android.material:material:1.11.0'
+              implementation 'androidx.recyclerview:recyclerview:1.3.2'
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
-              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
-              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
-              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
-              <application
-                  android:label="@string/app_name"
-                  android:icon="@mipmap/ic_launcher"
-                  android:roundIcon="@mipmap/ic_launcher"
-                  android:theme="@style/Theme.Phantom"
-                  android:allowBackup="false"
-                  android:requestLegacyExternalStorage="true">
-                  <activity android:name=".MainActivity" android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                      </intent-filter>
-                  </activity>
-                  <service
-                      android:name=".OverlayService"
-                      android:exported="false"
-                      android:foregroundServiceType="specialUse">
-                      <property
-                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                          android:value="floating_overlay"/>
-                  </service>
-              </application>
+          <uses-permission android:name="android.permission.INTERNET"/>
+          <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+          <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+          <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+          <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+          <application
+              android:label="@string/app_name"
+              android:icon="@mipmap/ic_launcher"
+              android:roundIcon="@mipmap/ic_launcher"
+              android:theme="@style/Theme.Phantom"
+              android:allowBackup="false"
+              android:usesCleartextTraffic="false">
+              <activity android:name=".MainActivity" android:exported="true">
+                  <intent-filter>
+                      <action android:name="android.intent.action.MAIN"/>
+                      <category android:name="android.intent.category.LAUNCHER"/>
+                  </intent-filter>
+              </activity>
+              <service
+                  android:name=".ShieldVpnService"
+                  android:exported="false"
+                  android:foregroundServiceType="specialUse"
+                  android:permission="android.permission.BIND_VPN_SERVICE">
+                  <intent-filter>
+                      <action android:name="android.net.VpnService"/>
+                  </intent-filter>
+                  <property
+                      android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                      android:value="vpn_tunnel"/>
+              </service>
+          </application>
           </manifest>
           EOF
           cat > app/src/main/res/values/strings.xml <<'EOF'
           <resources>
               <string name="app_name">جداري حموي</string>
+              <string name="status_running">شغال</string>
+              <string name="status_stopped">متوقف</string>
+              <string name="pending_empty">لا توجد طلبات معلقة</string>
+              <string name="logs_empty">لا توجد سجلات</string>
           </resources>
           EOF
           cat > app/src/main/res/values/themes.xml <<'EOF'
@@ -126,647 +134,607 @@ jobs:
               </style>
           </resources>
           EOF
-          cat > app/src/main/java/com/phantom/loader/Target.kt <<'EOF'
-          package com.phantom.loader
+          cat > app/src/main/res/layout/activity_main.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:orientation="vertical"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="#0B1220">
+              <FrameLayout android:id="@+id/container"
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1"/>
+              <LinearLayout
+                  android:orientation="horizontal"
+                  android:layout_width="match_parent"
+                  android:layout_height="60dp"
+                  android:background="#0F172A">
+                  <TextView android:id="@+id/tabHome" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Home" android:textSize="13sp" android:textColor="#FFFFFF"/>
+                  <TextView android:id="@+id/tabPending" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Pending" android:textSize="13sp" android:textColor="#94A3B8"/>
+                  <TextView android:id="@+id/tabApps" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Apps" android:textSize="13sp" android:textColor="#94A3B8"/>
+                  <TextView android:id="@+id/tabGlobal" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Global" android:textSize="13sp" android:textColor="#94A3B8"/>
+                  <TextView android:id="@+id/tabLogs" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="Logs" android:textSize="13sp" android:textColor="#94A3B8"/>
+              </LinearLayout>
+          </LinearLayout>
+          EOF
+          cat > app/src/main/res/layout/fragment_home.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:orientation="vertical"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:padding="24dp"
+              android:gravity="center">
+              <TextView android:id="@+id/tvTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/app_name" android:textSize="26sp" android:textStyle="bold" android:textColor="#FFFFFF"/>
+              <TextView android:id="@+id/tvStatus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="@string/status_stopped" android:textSize="16sp" android:textColor="#94A3B8"/>
+              <TextView android:id="@+id/tvStats" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:text="allowed: 0 | blocked: 0 | dns: 0" android:textSize="13sp" android:fontFamily="monospace" android:textColor="#60A5FA"/>
+              <Button android:id="@+id/btnStart" android:layout_width="220dp" android:layout_height="120dp" android:layout_marginTop="32dp" android:text="START" android:textSize="26sp" android:textStyle="bold" android:textColor="#FFFFFF" android:backgroundTint="#22C55E"/>
+              <Button android:id="@+id/btnStop" android:layout_width="220dp" android:layout_height="80dp" android:layout_marginTop="24dp" android:text="STOP" android:textSize="20sp" android:textStyle="bold" android:textColor="#FFFFFF" android:backgroundTint="#6B7280"/>
+              <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:text="Bypass: PUBG + WhatsApp + Telegram + Duo" android:textSize="11sp" android:textColor="#64748B"/>
+          </LinearLayout>
+          EOF
+          cat > app/src/main/res/layout/item_app.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:orientation="horizontal"
+              android:layout_width="match_parent"
+              android:layout_height="64dp"
+              android:gravity="center_vertical"
+              android:paddingHorizontal="12dp"
+              android:background="#0F172A">
+              <ImageView android:id="@+id/ivIcon" android:layout_width="40dp" android:layout_height="40dp"/>
+              <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp">
+                  <TextView android:id="@+id/tvName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" android:maxLines="1" android:ellipsize="end" android:textColor="#FFFFFF"/>
+                  <TextView android:id="@+id/tvPkg" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="10sp" android:maxLines="1" android:ellipsize="end" android:textColor="#64748B"/>
+              </LinearLayout>
+              <CheckBox android:id="@+id/cbWifi" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+              <CheckBox android:id="@+id/cbData" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+          </LinearLayout>
+          EOF
+          cat > app/src/main/java/com/phantom/shield/FilterEngine.kt <<'EOF'
+          package com.phantom.shield
 
-          import java.io.File
-
-          data class Game(val name: String, val pkg: String, val version: String)
-
-          object Target {
-              val games = listOf(
-                  Game("PUBG Global", "com.tencent.ig", "4.7.0"),
-                  Game("PUBG Flash", "com.tencent.igfit", "4.7.0"),
-                  Game("PUBG Korea", "com.pubg.krmobile", "4.7.0"),
-                  Game("PUBG Taiwan", "com.rekoo.pubgm", "4.7.0"),
-                  Game("PUBG Vietnam", "com.vng.pubgmobile", "4.7.0"),
-                  Game("Delta Global", "com.proximabeta.mf.uamo", "1.202")
+          object FilterEngine {
+              val BYPASS = setOf(
+                  "com.tencent.igfit", "com.tencent.ig", "com.pubg.krmobile",
+                  "com.rekoo.pubgm", "com.tencent.igce", "com.pubg.imobile",
+                  "com.tencent.tmgp.pubgmhd", "com.tencent.tmgp.pubgm",
+                  "com.pubg.lite", "com.pubg.flash", "com.tencent.igame.flash",
+                  "com.tencent.igame.oversea", "com.whatsapp",
+                  "org.telegram.messenger", "com.google.android.apps.tachyon"
+              )
+              val ALLOWED_PORTS = setOf(
+                  53, 80, 443, 4433, 5222, 5223, 5228, 8000, 8008, 8080, 8443, 9000,
+                  10001, 10012, 17500, 17501, 17502, 20000, 20001, 20002,
+                  3478, 3479, 3480, 19302, 19303, 19304, 19305, 19306, 19307, 19308, 19309
+              )
+              val BLOCKED_DOMAINS = listOf(
+                  "app-measurement.com", "firebaselogging.googleapis.com",
+                  "graph.facebook.com", "an.facebook.com", "google-analytics.com",
+                  "crashlytics.com", "sentry.io", "adjust.com", "appsflyer.com",
+                  "kochava.com", "branch.io", "amplitude.com", "mixpanel.com"
               )
 
-              @Volatile var pkg: String = "com.tencent.igfit"
-              @Volatile var speedOn = false
-              @Volatile var radarOn = false
-              @Volatile var speed = 1.35f
-              @Volatile var espOn = true
-              @Volatile var lineOn = false
-              @Volatile var nameOn = true
-              @Volatile var distOn = true
-              @Volatile var healthOn = true
+              fun isBypassPackage(pkg: String): Boolean {
+                  val p = pkg.lowercase()
+                  return p in BYPASS || p.contains("pubg") || p.contains("tencent") ||
+                         p.contains("igfit") || p.contains("igame") || p.contains("flash") ||
+                         p.contains("krmobile") || p.contains("rekoo")
+              }
 
-              val stateFile = File("/sdcard/PhantomState.json")
+              fun isTcpOrUdp(buf: ByteArray): Int {
+                  val v = (buf[0].toInt() and 0xF0) shr 4
+                  return if (v == 4) (buf[9].toInt() and 0xFF) else (buf[6].toInt() and 0xFF)
+              }
 
-              fun push() {
-                  try {
-                      stateFile.writeText(
-                          "{\"speed\":$speedOn,\"radar\":$radarOn,\"value\":$speed,\"esp\":$espOn,\"line\":$lineOn,\"name\":$nameOn,\"distance\":$distOn,\"health\":$healthOn,\"pkg\":\"$pkg\"}"
-                      )
-                  } catch (_: Throwable) {}
+              fun dstPort(buf: ByteArray): Int {
+                  val v = (buf[0].toInt() and 0xF0) shr 4
+                  return if (v == 4) {
+                      ((buf[22].toInt() and 0xFF) shl 8) or (buf[23].toInt() and 0xFF)
+                  } else {
+                      ((buf[42].toInt() and 0xFF) shl 8) or (buf[43].toInt() and 0xFF)
+                  }
+              }
+
+              fun payloadStart(buf: ByteArray): Int {
+                  val v = (buf[0].toInt() and 0xF0) shr 4
+                  return if (v == 4) ((buf[0].toInt() and 0x0F) * 4) + 8 else 48
+              }
+
+              fun allowPacket(buf: ByteArray, n: Int): Boolean {
+                  if (n < 20) return false
+                  val proto = isTcpOrUdp(buf)
+                  if (proto != 6 && proto != 17) return false
+                  return dstPort(buf) in ALLOWED_PORTS
               }
           }
           EOF
-          cat > app/src/main/java/com/phantom/loader/MainActivity.kt <<'EOF'
-          package com.phantom.loader
+          cat > app/src/main/java/com/phantom/shield/DnsFilter.kt <<'EOF'
+          package com.phantom.shield
+
+          object DnsFilter {
+              @Volatile var enabled: Boolean = true
+              private val sb = StringBuilder(64)
+
+              fun blockedDomain(buf: ByteArray, start: Int, end: Int): String? {
+                  if (!enabled) return null
+                  if (end - start < 13) return null
+                  var idx = start + 12
+                  sb.setLength(0)
+                  while (idx < end) {
+                      val len = buf[idx].toInt() and 0xFF
+                      if (len == 0) break
+                      if (idx + 1 + len > end) return null
+                      if (sb.isNotEmpty()) sb.append('.')
+                      for (i in 1..len) sb.append((buf[idx + i].toInt() and 0xFF).toChar())
+                      idx += 1 + len
+                  }
+                  if (sb.isEmpty()) return null
+                  val domain = sb.toString().lowercase()
+                  for (d in FilterEngine.BLOCKED_DOMAINS) {
+                      if (domain.contains(d)) return d
+                  }
+                  return null
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/Stats.kt <<'EOF'
+          package com.phantom.shield
+
+          object Stats {
+              @Volatile var allowed = 0L
+              @Volatile var blocked = 0L
+              @Volatile var dnsBlocked = 0L
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/RootIptables.kt <<'EOF'
+          package com.phantom.shield
+
+          object RootIptables {
+              fun hasRoot(): Boolean = try {
+                  Runtime.getRuntime().exec(arrayOf("su","-c","id"))
+                      .inputStream.bufferedReader().readLine()?.contains("uid=0") == true
+              } catch (e: Exception) { false }
+
+              fun exec(c: String): String = try {
+                  Runtime.getRuntime().exec(arrayOf("su","-c", c))
+                      .inputStream.bufferedReader().readText()
+              } catch (e: Exception) { "" }
+
+              fun apply(allowedUids: List<Int>, vpnUid: Int) {
+                  exec("iptables -F OUTPUT"); exec("iptables -P OUTPUT DROP")
+                  exec("iptables -A OUTPUT -o lo -j ACCEPT")
+                  exec("iptables -A OUTPUT -m owner --uid-owner $vpnUid -j ACCEPT")
+                  allowedUids.forEach { exec("iptables -A OUTPUT -m owner --uid-owner $it -j ACCEPT") }
+                  exec("iptables -A OUTPUT -p udp --dport 53 -j DROP")
+                  exec("iptables -A OUTPUT -j DROP")
+              }
+
+              fun cleanup() { exec("iptables -F OUTPUT"); exec("iptables -P OUTPUT ACCEPT") }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/AppRules.kt <<'EOF'
+          package com.phantom.shield
+
+          import android.content.Context
+
+          object AppRules {
+              private const val P = "app_rules"
+              fun get(ctx: Context, pkg: String): Boolean =
+                  ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getBoolean(pkg, true)
+              fun set(ctx: Context, pkg: String, allow: Boolean) {
+                  ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean(pkg, allow).apply()
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/LogStore.kt <<'EOF'
+          package com.phantom.shield
+
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          object LogStore {
+              private val logs = ArrayList<String>(512)
+              private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+              private val lastLogKeyTime = HashMap<String, Long>()
+              private const val THROTTLE_MS = 2000L
+
+              @Synchronized
+              fun add(msg: String) {
+                  val ts = fmt.format(Date())
+                  logs.add("[$ts] $msg")
+                  if (logs.size > 500) logs.removeAt(0)
+              }
+
+              @Synchronized
+              fun addThrottled(key: String, msg: String) {
+                  val now = System.currentTimeMillis()
+                  val last = lastLogKeyTime[key] ?: 0L
+                  if (now - last < THROTTLE_MS) return
+                  lastLogKeyTime[key] = now
+                  add(msg)
+              }
+
+              @Synchronized
+              fun all(): List<String> = logs.toList()
+
+              @Synchronized
+              fun clear() {
+                  logs.clear()
+                  lastLogKeyTime.clear()
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/ShieldVpnService.kt <<'EOF'
+          package com.phantom.shield
+
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.content.Intent
+          import android.net.VpnService
+          import android.os.Build
+          import android.os.ParcelFileDescriptor
+          import androidx.core.app.NotificationCompat
+          import java.io.FileInputStream
+          import java.io.FileOutputStream
+
+          class ShieldVpnService : VpnService() {
+              private var fd: ParcelFileDescriptor? = null
+              @Volatile private var running = false
+              private var thread: Thread? = null
+
+              companion object {
+                  const val CH = "phantom_ch"
+                  @Volatile var active: Boolean = false
+              }
+
+              override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
+                  val nm = getSystemService(NotificationManager::class.java)
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      nm.createNotificationChannel(
+                          NotificationChannel(CH, "PhantomShield", NotificationManager.IMPORTANCE_LOW)
+                      )
+                  }
+                  val notif = NotificationCompat.Builder(this, CH)
+                      .setContentTitle(getString(R.string.app_name))
+                      .setContentText(getString(R.string.status_running))
+                      .setSmallIcon(android.R.drawable.ic_lock_lock)
+                      .setOngoing(true)
+                      .build()
+                  startForeground(1, notif)
+                  if (running) return START_STICKY
+
+                  DnsFilter.enabled = getSharedPreferences("app_rules", MODE_PRIVATE).getBoolean("telemetry_block", true)
+
+                  val b = Builder()
+                      .setSession("PhantomShield")
+                      .setMtu(1500)
+                      .addAddress("10.8.0.2", 32)
+                      .addRoute("0.0.0.0", 0)
+                      .addDnsServer("1.1.1.1")
+                      .addDnsServer("8.8.8.8")
+                      .setBlocking(false)
+
+                  packageManager.getInstalledApplications(0).forEach { app ->
+                      if (FilterEngine.isBypassPackage(app.packageName)) {
+                          try { b.addDisallowedApplication(app.packageName) } catch (_: Exception) {}
+                      }
+                  }
+                  try { b.addDisallowedApplication(packageName) } catch (_: Exception) {}
+
+                  fd = b.establish()
+                  if (fd == null) { stopSelf(); return START_NOT_STICKY }
+                  running = true
+                  active = true
+                  Stats.allowed = 0
+                  Stats.blocked = 0
+                  Stats.dnsBlocked = 0
+                  LogStore.add("VPN started")
+                  thread = Thread { pump() }.also { it.start() }
+
+                  if (RootIptables.hasRoot()) {
+                      val uids = packageManager.getInstalledApplications(0)
+                          .filter { FilterEngine.isBypassPackage(it.packageName) }
+                          .map { it.uid }
+                      RootIptables.apply(uids, android.os.Process.myUid())
+                      LogStore.add("iptables applied (root)")
+                  }
+                  return START_STICKY
+              }
+
+              private fun pump() {
+                  val f = fd?.fileDescriptor ?: return
+                  val inS = FileInputStream(f)
+                  val outS = FileOutputStream(f)
+                  val buf = ByteArray(32767)
+                  var a = 0L; var b = 0L; var d = 0L
+
+                  while (running) {
+                      val n = try { inS.read(buf) } catch (_: Exception) { break }
+                      if (n <= 0) continue
+
+                      if (!FilterEngine.allowPacket(buf, n)) {
+                          b++
+                          if ((b and 0x3F) == 0L) { Stats.allowed = a; Stats.blocked = b; Stats.dnsBlocked = d }
+                          continue
+                      }
+
+                      val proto = FilterEngine.isTcpOrUdp(buf)
+                      val dport = FilterEngine.dstPort(buf)
+
+                      if (proto == 17 && dport == 53) {
+                          val ps = FilterEngine.payloadStart(buf)
+                          if (ps < n) {
+                              val blocked = DnsFilter.blockedDomain(buf, ps, n)
+                              if (blocked != null) {
+                                  d++
+                                  LogStore.addThrottled("dns:$blocked", "DNS blocked: $blocked")
+                                  if ((d and 0x3F) == 0L) { Stats.allowed = a; Stats.blocked = b; Stats.dnsBlocked = d }
+                                  continue
+                              }
+                          }
+                      }
+
+                      a++
+                      try { outS.write(buf, 0, n) } catch (_: Exception) { break }
+                      if ((a and 0x3F) == 0L) { Stats.allowed = a; Stats.blocked = b; Stats.dnsBlocked = d }
+                  }
+                  Stats.allowed = a
+                  Stats.blocked = b
+                  Stats.dnsBlocked = d
+              }
+
+              override fun onRevoke() {
+                  stopTunnel()
+                  super.onRevoke()
+              }
+
+              private fun stopTunnel() {
+                  running = false
+                  active = false
+                  try { fd?.close() } catch (_: Exception) {}
+                  fd = null
+                  if (RootIptables.hasRoot()) RootIptables.cleanup()
+                  LogStore.add("VPN stopped")
+                  stopForeground(true)
+                  stopSelf()
+              }
+
+              override fun onDestroy() {
+                  stopTunnel()
+                  super.onDestroy()
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/AppsAdapter.kt <<'EOF'
+          package com.phantom.shield
+
+          import android.content.Context
+          import android.view.LayoutInflater
+          import android.view.View
+          import android.view.ViewGroup
+          import android.widget.CheckBox
+          import android.widget.ImageView
+          import android.widget.TextView
+          import androidx.recyclerview.widget.RecyclerView
+
+          data class AppInfo(val pkg: String, val label: String, val icon: android.graphics.drawable.Drawable?)
+
+          class AppsAdapter(val ctx: Context, val items: List<AppInfo>) : RecyclerView.Adapter<AppsAdapter.VH>() {
+              class VH(v: View) : RecyclerView.ViewHolder(v) {
+                  val iv = v.findViewById<ImageView>(R.id.ivIcon)
+                  val tvName = v.findViewById<TextView>(R.id.tvName)
+                  val tvPkg = v.findViewById<TextView>(R.id.tvPkg)
+                  val cbW = v.findViewById<CheckBox>(R.id.cbWifi)
+                  val cbD = v.findViewById<CheckBox>(R.id.cbData)
+              }
+
+              override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+                  VH(LayoutInflater.from(ctx).inflate(R.layout.item_app, parent, false))
+
+              override fun onBindViewHolder(h: VH, pos: Int) {
+                  val a = items[pos]
+                  h.iv.setImageDrawable(a.icon)
+                  h.tvName.text = a.label
+                  h.tvPkg.text = a.pkg
+                  val allow = AppRules.get(ctx, a.pkg)
+                  h.cbW.setOnCheckedChangeListener(null)
+                  h.cbD.setOnCheckedChangeListener(null)
+                  h.cbW.isChecked = allow
+                  h.cbD.isChecked = allow
+                  h.cbW.setOnCheckedChangeListener { _, v -> AppRules.set(ctx, a.pkg, v); h.cbD.isChecked = v }
+                  h.cbD.setOnCheckedChangeListener { _, v -> AppRules.set(ctx, a.pkg, v); h.cbW.isChecked = v }
+              }
+
+              override fun getItemCount() = items.size
+          }
+          EOF
+          cat > app/src/main/java/com/phantom/shield/MainActivity.kt <<'EOF'
+          package com.phantom.shield
 
           import android.content.Intent
-          import android.graphics.Color
-          import android.graphics.Typeface
-          import android.graphics.drawable.GradientDrawable
-          import android.net.Uri
+          import android.net.VpnService
           import android.os.Build
           import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
-          import android.provider.Settings
           import android.view.Gravity
-          import android.view.View
-          import android.widget.*
+          import android.view.LayoutInflater
+          import android.widget.Button
+          import android.widget.CheckBox
+          import android.widget.FrameLayout
+          import android.widget.LinearLayout
+          import android.widget.ProgressBar
+          import android.widget.ScrollView
+          import android.widget.TextView
           import androidx.appcompat.app.AppCompatActivity
-          import java.util.Calendar
+          import androidx.recyclerview.widget.LinearLayoutManager
+          import androidx.recyclerview.widget.RecyclerView
+          import kotlin.concurrent.thread
 
           class MainActivity : AppCompatActivity() {
-              private lateinit var contentArea: FrameLayout
-              private lateinit var navGames: TextView
-              private lateinit var navSettings: TextView
-
-              // نصوص عربية في متغيرات منفصلة لتفادي انقلاب RTL في اللصق
-              private val ttlAllFiles = "منح صلاحية جميع الملفات"
-              private val ttlOverlay = "منح صلاحية النافذة العائمة"
-              private val ttlStart = "تشغيل الزر العائم"
-              private val ttlStop = "إيقاف الزر العائم"
-              private val ttlReady = "جاهز للتثبيت"
-              private val ttlVersion = "الإصدار"
-              private val ttlManage = "الإدارة"
-              private val ttlInstalled = "مثبتة"
-              private val ttlNotInstalled = "غير مثبتة"
-              private val ttlKeyExpiry = "انتهاء المفتاح"
-              private val ttlActive = "نشط"
-              private val ttlExpires = "ينتهي 06 مايو 2054"
-              private val ttlAvailableGames = "الألعاب المتاحة"
-              private val ttlFooter = "جداري حموي · 2.0"
-              private val ttlRowAllFiles = "صلاحية جميع الملفات"
-              private val ttlRowOverlay = "صلاحية النافذة العائمة"
+              private lateinit var container: FrameLayout
+              private lateinit var tabs: List<TextView>
+              private val tabIds = listOf(R.id.tabHome, R.id.tabPending, R.id.tabApps, R.id.tabGlobal, R.id.tabLogs)
+              private var currentTab = 0
+              private val handler = Handler(Looper.getMainLooper())
+              private var statsRunnable: Runnable? = null
 
               override fun onCreate(s: Bundle?) {
                   super.onCreate(s)
-                  title = null
-
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setBackgroundColor(Color.parseColor("#0B1220"))
-                  }
-
-                  contentArea = FrameLayout(this).apply {
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-                  }
-                  root.addView(contentArea)
-
-                  val nav = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      setBackgroundColor(Color.parseColor("#0F172A"))
-                      setPadding(0, 20, 0, 20)
-                  }
-                  navGames = TextView(this).apply {
-                      text = "Games"
-                      gravity = Gravity.CENTER
-                      setTextColor(Color.parseColor("#3B82F6"))
-                      textSize = 15f
-                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                      setOnClickListener { showScreen("games") }
-                  }
-                  navSettings = TextView(this).apply {
-                      text = "Settings"
-                      gravity = Gravity.CENTER
-                      setTextColor(Color.parseColor("#94A3B8"))
-                      textSize = 15f
-                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                      setOnClickListener { showScreen("settings") }
-                  }
-                  nav.addView(navGames)
-                  nav.addView(navSettings)
-                  root.addView(nav)
-
-                  setContentView(root)
-                  showScreen("games")
+                  setContentView(R.layout.activity_main)
+                  container = findViewById(R.id.container)
+                  tabs = tabIds.map { findViewById<TextView>(it) }
+                  tabs.forEachIndexed { i, tv -> tv.setOnClickListener { showTab(i) } }
+                  showTab(0)
               }
 
-              private fun showScreen(which: String) {
-                  navGames.setTextColor(if (which == "games") Color.parseColor("#3B82F6") else Color.parseColor("#94A3B8"))
-                  navSettings.setTextColor(if (which == "settings") Color.parseColor("#3B82F6") else Color.parseColor("#94A3B8"))
-                  contentArea.removeAllViews()
-                  if (which == "games") contentArea.addView(buildGamesScreen()) else contentArea.addView(buildSettingsScreen())
+              private fun showTab(i: Int) {
+                  currentTab = i
+                  tabs.forEachIndexed { idx, tv -> tv.setTextColor(if (idx == i) 0xFFFFFFFF.toInt() else 0xFF94A3B8.toInt()) }
+                  stopStatsUpdates()
+                  container.removeAllViews()
+                  when (i) {
+                      0 -> showHome()
+                      1 -> showPending()
+                      2 -> showApps()
+                      3 -> showGlobal()
+                      4 -> showLogs()
+                  }
               }
 
-              private fun buildGamesScreen(): View {
-                  val sv = ScrollView(this)
-                  val ll = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(24, 56, 24, 24)
+              private fun showHome() {
+                  val v = LayoutInflater.from(this).inflate(R.layout.fragment_home, container, false)
+                  val status = v.findViewById<TextView>(R.id.tvStatus)
+                  val stats = v.findViewById<TextView>(R.id.tvStats)
+
+                  fun refreshStatus() {
+                      status.text = if (ShieldVpnService.active) getString(R.string.status_running) else getString(R.string.status_stopped)
+                      stats.text = "allowed: ${Stats.allowed} | blocked: ${Stats.blocked} | dns: ${Stats.dnsBlocked}"
                   }
-                  ll.addView(TextView(this).apply {
-                      text = "Dashboard"
-                      setTextColor(Color.WHITE)
-                      textSize = 30f
-                      setTypeface(null, Typeface.BOLD)
-                  })
-                  ll.addView(TextView(this).apply {
-                      text = ttlFooter
-                      setTextColor(Color.parseColor("#94A3B8"))
-                      textSize = 13f
-                      setPadding(0, 4, 0, 24)
-                  })
+                  refreshStatus()
 
-                  ll.addView(buildKeyCard())
-                  ll.addView(TextView(this).apply {
-                      text = ttlAvailableGames
-                      setTextColor(Color.WHITE)
-                      textSize = 18f
-                      setTypeface(null, Typeface.BOLD)
-                      setPadding(0, 32, 0, 12)
-                  })
-
-                  for (g in Target.games) ll.addView(buildGameCard(g))
-
-                  sv.addView(ll)
-                  return sv
-              }
-
-              private fun buildKeyCard(): View {
-                  val card = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      background = roundedBg(Color.parseColor("#111C2E"), 20f)
-                      setPadding(32, 24, 32, 24)
+                  v.findViewById<Button>(R.id.btnStart).setOnClickListener {
+                      try {
+                          val p = VpnService.prepare(this@MainActivity)
+                          if (p != null) startActivityForResult(p, 1) else startFg()
+                      } catch (e: Exception) { status.text = "Error: ${e.message}" }
                   }
-                  val header = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
+                  v.findViewById<Button>(R.id.btnStop).setOnClickListener {
+                      try {
+                          stopService(Intent(this@MainActivity, ShieldVpnService::class.java))
+                          handler.postDelayed({ refreshStatus() }, 300)
+                      } catch (_: Exception) {}
                   }
-                  header.addView(TextView(this).apply {
-                      text = ttlKeyExpiry
-                      setTextColor(Color.parseColor("#94A3B8"))
-                      textSize = 13f
-                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                  })
-                  header.addView(TextView(this).apply {
-                      text = ttlActive
-                      setTextColor(Color.WHITE)
-                      textSize = 12f
-                      background = roundedBg(Color.parseColor("#1F6B3B"), 10f)
-                      setPadding(20, 8, 20, 8)
-                  })
-                  card.addView(header)
+                  container.addView(v)
 
-                  val countdown = TextView(this).apply {
-                      setTextColor(Color.WHITE)
-                      textSize = 26f
-                      setTypeface(null, Typeface.BOLD)
-                      setPadding(0, 16, 0, 8)
-                  }
-                  card.addView(countdown)
-                  card.addView(TextView(this).apply {
-                      text = ttlExpires
-                      setTextColor(Color.parseColor("#94A3B8"))
-                      textSize = 11f
-                      setPadding(0, 0, 0, 12)
-                  })
-
-                  val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                      max = 100
-                      progress = 100
-                  }
-                  card.addView(progress)
-
-                  val handler = Handler(Looper.getMainLooper())
-                  val runnable = object : Runnable {
+                  val r = object : Runnable {
                       override fun run() {
-                          val expiry = Calendar.getInstance().apply { set(2054, Calendar.MAY, 6) }.timeInMillis
-                          val diff = (expiry - System.currentTimeMillis()).coerceAtLeast(0)
-                          val d = diff / 86400000
-                          val h = (diff / 3600000) % 24
-                          val m = (diff / 60000) % 60
-                          val sec = (diff / 1000) % 60
-                          countdown.text = String.format("%d:%02d:%02d:%02d", d, h, m, sec)
+                          refreshStatus()
                           handler.postDelayed(this, 1000)
                       }
                   }
-                  handler.post(runnable)
-                  return card
+                  statsRunnable = r
+                  handler.post(r)
               }
 
-              private fun buildGameCard(g: Game): View {
-                  val card = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      background = roundedBg(Color.parseColor("#111C2E"), 20f)
+              private fun stopStatsUpdates() {
+                  statsRunnable?.let { handler.removeCallbacks(it) }
+                  statsRunnable = null
+              }
+
+              private fun startFg() {
+                  val i = Intent(this, ShieldVpnService::class.java)
+                  if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+              }
+
+              override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+                  super.onActivityResult(req, res, data)
+                  if (req == 1 && res == RESULT_OK) startFg()
+              }
+
+              private fun showPending() {
+                  val tv = TextView(this)
+                  tv.text = getString(R.string.pending_empty)
+                  tv.setTextColor(0xFF94A3B8.toInt())
+                  tv.gravity = Gravity.CENTER
+                  container.addView(tv)
+              }
+
+              private fun showApps() {
+                  val fl = FrameLayout(this)
+                  val progress = ProgressBar(this)
+                  fl.addView(progress, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+                  container.addView(fl)
+
+                  thread {
+                      val pkgs = packageManager.getInstalledApplications(0)
+                      val items = pkgs.map {
+                          AppInfo(it.packageName, packageManager.getApplicationLabel(it).toString(), it.loadIcon(packageManager))
+                      }.sortedBy { it.label.lowercase() }
+                      handler.post {
+                          if (currentTab != 2) return@post
+                          val rv = RecyclerView(this)
+                          rv.layoutManager = LinearLayoutManager(this)
+                          rv.adapter = AppsAdapter(this, items)
+                          container.removeAllViews()
+                          container.addView(rv)
+                      }
+                  }
+              }
+
+              private fun showGlobal() {
+                  val ll = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
                       setPadding(24, 24, 24, 24)
-                      gravity = Gravity.CENTER_VERTICAL
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                          bottomMargin = 16
+                  }
+                  val prefs = getSharedPreferences("app_rules", MODE_PRIVATE)
+                  val cbTelemetry = CheckBox(this).apply {
+                      text = "Block telemetry domains (DNS)"
+                      setTextColor(0xFFFFFFFF.toInt())
+                      isChecked = prefs.getBoolean("telemetry_block", true)
+                      setOnCheckedChangeListener { _, v ->
+                          prefs.edit().putBoolean("telemetry_block", v).apply()
+                          DnsFilter.enabled = v
                       }
                   }
-                  val left = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                  }
-                  left.addView(TextView(this).apply {
-                      text = g.name
-                      setTextColor(Color.WHITE)
-                      textSize = 17f
-                      setTypeface(null, Typeface.BOLD)
-                  })
-                  left.addView(TextView(this).apply {
-                      text = ttlReady
-                      setTextColor(Color.parseColor("#22C55E"))
-                      textSize = 12f
-                      setPadding(0, 4, 0, 0)
-                  })
-                  left.addView(TextView(this).apply {
-                      text = "$ttlVersion ${g.version}"
-                      setTextColor(Color.parseColor("#94A3B8"))
-                      textSize = 12f
-                  })
-                  card.addView(left)
+                  ll.addView(cbTelemetry)
 
-                  val btn = TextView(this).apply {
-                      text = "Install"
-                      setTextColor(Color.WHITE)
-                      textSize = 14f
-                      setTypeface(null, Typeface.BOLD)
-                      background = roundedBg(Color.parseColor("#3B82F6"), 22f)
-                      setPadding(48, 22, 48, 22)
-                      gravity = Gravity.CENTER
-                      setOnClickListener {
-                          Target.pkg = g.pkg
-                          Target.push()
-                          val installed = try { packageManager.getPackageInfo(g.pkg, 0); true } catch (_: Exception) { false }
-                          Toast.makeText(this@MainActivity, g.name + " — " + if (installed) ttlInstalled else ttlNotInstalled, Toast.LENGTH_SHORT).show()
-                          try {
-                              startForegroundService(Intent(this@MainActivity, OverlayService::class.java))
-                          } catch (_: Exception) {}
-                      }
-                  }
-                  card.addView(btn)
-                  return card
-              }
-
-              private fun buildSettingsScreen(): View {
-                  val sv = ScrollView(this)
-                  val ll = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(24, 56, 24, 24)
-                  }
-                  ll.addView(TextView(this).apply {
-                      text = "Settings"
-                      setTextColor(Color.WHITE)
-                      textSize = 30f
-                      setTypeface(null, Typeface.BOLD)
-                      setPadding(0, 0, 0, 24)
-                  })
-                  ll.addView(TextView(this).apply {
-                      text = ttlManage
-                      setTextColor(Color.parseColor("#94A3B8"))
-                      textSize = 11f
-                      setPadding(0, 8, 0, 8)
-                  })
-                  ll.addView(buildActionRow(ttlRowAllFiles, "#8B5CF6") {
-                      if (Build.VERSION.SDK_INT >= 30) {
-                          try {
-                              startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-                          } catch (_: Exception) {
-                              try { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } catch (_: Exception) {}
-                          }
-                      }
-                  })
-                  ll.addView(buildActionRow(ttlRowOverlay, "#8B5CF6") {
-                      if (!Settings.canDrawOverlays(this)) {
-                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                      }
-                  })
-                  ll.addView(buildActionRow(ttlStart, "#22C55E") {
-                      try { startForegroundService(Intent(this, OverlayService::class.java)) } catch (_: Exception) {}
-                  })
-                  ll.addView(buildActionRow(ttlStop, "#EF4444") {
-                      stopService(Intent(this, OverlayService::class.java))
-                  })
-                  ll.addView(TextView(this).apply {
-                      text = ttlFooter
-                      setTextColor(Color.parseColor("#94A3B8"))
-                      textSize = 12f
-                      gravity = Gravity.CENTER
-                      setPadding(0, 40, 0, 0)
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                  })
-                  sv.addView(ll)
-                  return sv
-              }
-
-              private fun buildActionRow(title: String, colorHex: String, onClick: () -> Unit): View {
-                  val row = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      background = roundedBg(Color.parseColor("#111C2E"), 16f)
-                      setPadding(24, 30, 24, 30)
-                      gravity = Gravity.CENTER_VERTICAL
-                      setOnClickListener { onClick() }
-                      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
-                  }
-                  row.addView(TextView(this).apply {
-                      text = title
-                      setTextColor(Color.parseColor(colorHex))
-                      textSize = 15f
-                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                  })
-                  row.addView(TextView(this).apply {
-                      text = "›"
-                      setTextColor(Color.parseColor("#94A3B8"))
-                      textSize = 22f
-                  })
-                  return row
-              }
-
-              private fun roundedBg(color: Int, radius: Float): GradientDrawable {
-                  return GradientDrawable().apply {
-                      setColor(color)
-                      cornerRadius = radius
-                  }
-              }
-          }
-          EOF
-          cat > app/src/main/java/com/phantom/loader/OverlayService.kt <<'EOF'
-          package com.phantom.loader
-
-          import android.app.Notification
-          import android.app.NotificationChannel
-          import android.app.NotificationManager
-          import android.app.Service
-          import android.content.Intent
-          import android.graphics.Color
-          import android.graphics.PixelFormat
-          import android.graphics.Typeface
-          import android.graphics.drawable.GradientDrawable
-          import android.os.Build
-          import android.os.IBinder
-          import android.view.Gravity
-          import android.view.MotionEvent
-          import android.view.View
-          import android.view.WindowManager
-          import android.widget.*
-          import androidx.core.app.NotificationCompat
-          import kotlin.math.abs
-
-          class OverlayService : Service() {
-              private lateinit var wm: WindowManager
-              private lateinit var fab: TextView
-              private lateinit var panel: LinearLayout
-              private lateinit var contentArea: FrameLayout
-              private lateinit var categoryButtons: Map<String, TextView>
-              private var fabParams: WindowManager.LayoutParams? = null
-              private var currentCategory = "VISUAL"
-
-              companion object { const val CH = "phantom_loader_ch" }
-
-              override fun onBind(i: Intent?): IBinder? = null
-
-              override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
-                  startForeground(1, buildNotification())
-                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
-
-                  fab = TextView(this).apply {
-                      text = "≡"
-                      textSize = 28f
-                      setTextColor(Color.WHITE)
-                      gravity = Gravity.CENTER
-                      background = GradientDrawable().apply {
-                          setColor(Color.parseColor("#CC1E88E5"))
-                          cornerRadius = 75f
-                      }
-                  }
-                  fabParams = WindowManager.LayoutParams(
-                      150, 150,
-                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.END
-                      x = 20; y = 300
-                  }
-
-                  panel = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      background = GradientDrawable().apply {
-                          setColor(Color.parseColor("#E60B1B33"))
-                          cornerRadius = 24f
-                          setStroke(3, Color.parseColor("#3B82F6"))
-                      }
-                      setPadding(16, 16, 16, 16)
-                  }
-                  panel.addView(TextView(this).apply {
-                      text = "▼  Phantom — ESP + AIM"
-                      setTextColor(Color.parseColor("#60A5FA"))
-                      textSize = 14f
-                      setTypeface(null, Typeface.BOLD)
-                      setPadding(8, 4, 8, 12)
-                  })
-
-                  val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-
-                  val leftCol = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(0, 0, 12, 0)
-                  }
-                  val cats = listOf("VISUAL", "VEHICLE", "AIM MENU", "EXTRAS", "TOOLS")
-                  val map = LinkedHashMap<String, TextView>()
-                  for (cat in cats) {
-                      val btn = TextView(this).apply {
-                          text = cat
-                          setTextColor(Color.WHITE)
-                          textSize = 12f
-                          gravity = Gravity.CENTER
-                          setPadding(24, 16, 24, 16)
-                          background = GradientDrawable().apply {
-                              setColor(if (cat == currentCategory) Color.parseColor("#3B82F6") else Color.parseColor("#1E3A8A"))
-                              cornerRadius = 18f
-                          }
-                          setOnClickListener {
-                              currentCategory = cat
-                              updateCategoryButtons()
-                              refreshContent()
-                          }
-                          layoutParams = LinearLayout.LayoutParams(
-                              LinearLayout.LayoutParams.WRAP_CONTENT,
-                              LinearLayout.LayoutParams.WRAP_CONTENT
-                          ).apply { bottomMargin = 10 }
-                      }
-                      map[cat] = btn
-                      leftCol.addView(btn)
-                  }
-                  categoryButtons = map
-
-                  contentArea = FrameLayout(this)
-                  val scroll = ScrollView(this).apply {
-                      layoutParams = LinearLayout.LayoutParams(720, LinearLayout.LayoutParams.WRAP_CONTENT)
-                  }
-                  scroll.addView(contentArea)
-
-                  body.addView(leftCol)
-                  body.addView(scroll)
-                  panel.addView(body)
-
-                  val pp = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                      y = 80
-                  }
-
-                  wm.addView(fab, fabParams)
-                  wm.addView(panel, pp)
-                  panel.visibility = View.GONE
-
-                  fab.setOnTouchListener(object : View.OnTouchListener {
-                      var ix = 0; var iy = 0; var tx = 0f; var ty = 0f; var moved = false
-                      override fun onTouch(v: View, e: MotionEvent): Boolean {
-                          val lp = fabParams ?: return false
-                          when (e.action) {
-                              MotionEvent.ACTION_DOWN -> {
-                                  ix = lp.x; iy = lp.y; tx = e.rawX; ty = e.rawY; moved = false
-                                  return true
-                              }
-                              MotionEvent.ACTION_MOVE -> {
-                                  val dx = e.rawX - tx; val dy = e.rawY - ty
-                                  if (abs(dx) > 12f || abs(dy) > 12f) moved = true
-                                  lp.x = ix - dx.toInt()
-                                  lp.y = iy + dy.toInt()
-                                  wm.updateViewLayout(fab, lp)
-                                  return true
-                              }
-                              MotionEvent.ACTION_UP -> {
-                                  if (!moved) {
-                                      panel.visibility = if (panel.visibility == View.GONE) View.VISIBLE else View.GONE
-                                  }
-                                  return true
-                              }
-                          }
-                          return false
-                      }
-                  })
-
-                  refreshContent()
-                  Target.push()
-                  return START_STICKY
-              }
-
-              private fun updateCategoryButtons() {
-                  categoryButtons.forEach { (cat, btn) ->
-                      (btn.background as? GradientDrawable)?.setColor(
-                          if (cat == currentCategory) Color.parseColor("#3B82F6") else Color.parseColor("#1E3A8A")
-                      )
-                  }
-              }
-
-              private fun refreshContent() {
-                  contentArea.removeAllViews()
-                  val ll = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(16, 8, 16, 8)
-                  }
-                  when (currentCategory) {
-                      "VISUAL" -> {
-                          addCheck(ll, "ESP", Target.espOn) { Target.espOn = it; Target.push() }
-                          addCheck(ll, "Line", Target.lineOn) { Target.lineOn = it; Target.push() }
-                          addCheck(ll, "Name", Target.nameOn) { Target.nameOn = it; Target.push() }
-                          addCheck(ll, "Distance", Target.distOn) { Target.distOn = it; Target.push() }
-                          addCheck(ll, "Health", Target.healthOn) { Target.healthOn = it; Target.push() }
-                          addCheck(ll, "Radar", Target.radarOn) { Target.radarOn = it; Target.push() }
-                          addSlider(ll, "Speed", 1.0f, 2.0f, Target.speed) { Target.speed = it; Target.push() }
-                      }
-                      "VEHICLE" -> {
-                          addCheck(ll, "Enable", Target.speedOn) { Target.speedOn = it; Target.push() }
-                          addSlider(ll, "Speed", 1.0f, 2.0f, Target.speed) { Target.speed = it; Target.push() }
-                      }
-                      "AIM MENU" -> {
-                          addCheck(ll, "Ignore knocked", true) {}
-                          addCheck(ll, "Ignore bot", false) {}
-                          addSlider(ll, "FOV Size", 100f, 500f, 350f) {}
-                      }
-                      "EXTRAS" -> {
-                          addCheck(ll, "LootBox", false) {}
-                          addCheck(ll, "Grenade", false) {}
-                          addCheck(ll, "360 alerts", false) {}
-                          addCheck(ll, "Items", false) {}
-                      }
-                      "TOOLS" -> {
-                          addCheck(ll, "FPS counter", true) {}
-                          addText(ll, "Version 2.0")
-                      }
-                  }
-                  contentArea.addView(ll)
-              }
-
-              private fun addCheck(parent: LinearLayout, label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-                  val cb = CheckBox(this).apply {
-                      text = label
-                      setTextColor(Color.WHITE)
-                      textSize = 13f
-                      isChecked = checked
-                      setOnCheckedChangeListener { _, v -> onChange(v) }
-                  }
-                  parent.addView(cb)
-              }
-
-              private fun addSlider(parent: LinearLayout, label: String, min: Float, max: Float, initial: Float, onChange: (Float) -> Unit) {
                   val tv = TextView(this).apply {
-                      text = String.format("%s: %.2f", label, initial)
-                      setTextColor(Color.WHITE)
-                      textSize = 13f
-                      setPadding(0, 8, 0, 0)
-                  }
-                  val sb = SeekBar(this).apply {
-                      this.max = 100
-                      progress = (((initial - min) / (max - min)) * 100).toInt().coerceIn(0, 100)
-                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                              val v = min + (max - min) * p / 100f
-                              tv.text = String.format("%s: %.2f", label, v)
-                          }
-                          override fun onStartTrackingTouch(s: SeekBar?) {}
-                          override fun onStopTrackingTouch(s: SeekBar?) {
-                              val v = min + (max - min) * sb.progress / 100f
-                              onChange(v)
-                          }
-                      })
-                  }
-                  parent.addView(tv)
-                  parent.addView(sb)
-              }
-
-              private fun addText(parent: LinearLayout, label: String) {
-                  parent.addView(TextView(this).apply {
-                      text = label
-                      setTextColor(Color.parseColor("#94A3B8"))
+                      text = "\nBYPASS (no VPN):\n" + FilterEngine.BYPASS.joinToString("\n") { "• $it" }
+                      setTextColor(0xFF94A3B8.toInt())
                       textSize = 12f
-                      setPadding(0, 8, 0, 4)
-                  })
+                  }
+                  ll.addView(tv)
+                  container.addView(ScrollView(this).apply { addView(ll) })
               }
 
-              private fun buildNotification(): Notification {
-                  val nm = getSystemService(NotificationManager::class.java)
-                  if (Build.VERSION.SDK_INT >= 26) {
-                      nm.createNotificationChannel(
-                          NotificationChannel(CH, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
-                      )
+              private fun showLogs() {
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  val clear = Button(this).apply {
+                      text = "Clear logs"
+                      setOnClickListener {
+                          LogStore.clear()
+                          showTab(4)
+                      }
                   }
-                  return NotificationCompat.Builder(this, CH)
-                      .setContentTitle(getString(R.string.app_name))
-                      .setContentText("Overlay active")
-                      .setSmallIcon(android.R.drawable.ic_lock_lock)
-                      .setOngoing(true)
-                      .build()
+                  root.addView(clear)
+                  val sv = ScrollView(this)
+                  val tv = TextView(this).apply {
+                      setTextColor(0xFF94A3B8.toInt())
+                      textSize = 12f
+                      setPadding(24, 24, 24, 24)
+                      text = if (LogStore.all().isEmpty()) getString(R.string.logs_empty) else LogStore.all().joinToString("\n")
+                  }
+                  sv.addView(tv)
+                  root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+                  container.addView(root)
               }
 
               override fun onDestroy() {
-                  try { wm.removeView(fab); wm.removeView(panel) } catch (_: Exception) {}
+                  stopStatsUpdates()
                   super.onDestroy()
               }
           }
@@ -806,5 +774,5 @@ jobs:
           ./gradle-8.2/bin/gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: PhantomLoader-APK
+          name: PhantomShield-APK
           path: app/build/outputs/apk/debug/*.apk
